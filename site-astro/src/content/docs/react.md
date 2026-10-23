@@ -168,6 +168,10 @@ No `dynamic(() => …, { ssr: false })` wrapper is needed. The
 [Next.js image gallery demo](/demos/nextjs-image-gallery/) walks through
 an App Router page with `next/image` thumbnails.
 
+In Astro, render the component as an island (`client:load`); the
+[Astro image gallery demo](/demos/astro-image-gallery/) shows it next to
+the vanilla version.
+
 ## Accessibility
 
 The open gallery is a modal dialog (`role="dialog"`, `aria-modal`, an

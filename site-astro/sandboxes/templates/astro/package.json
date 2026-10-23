@@ -1,0 +1,24 @@
+{
+    "name": "lightgallery-astro-example",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "astro dev",
+        "build": "astro check && astro build",
+        "preview": "astro preview"
+    },
+    "dependencies": {
+        "@astrojs/react": "^7.0.0",
+        "@lightgallery/react": "__LIGHTGALLERY_VERSION__",
+        "astro": "^7.3.0",
+        "lightgallery": "__LIGHTGALLERY_VERSION__",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0"
+    },
+    "devDependencies": {
+        "@astrojs/check": "^0.9.10",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "typescript": "~5.9.0"
+    }
+}

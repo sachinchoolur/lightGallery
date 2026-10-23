@@ -276,7 +276,9 @@ export function Gallery() {
 The overlay never server-renders, in any of the packages, so Nuxt pages do
 not need `<ClientOnly>` and Angular SSR has nothing to hydrate; see the
 [React](/docs/react/#ssr--nextjs), [Vue](/docs/vue/#ssr--nuxt) and
-[Angular](/docs/angular/#ssr--hydration) guides.
+[Angular](/docs/angular/#ssr--hydration) guides, or the complete
+[Next.js](/demos/nextjs-image-gallery/), [Nuxt](/demos/nuxt-image-gallery/)
+and [Astro](/demos/astro-image-gallery/) pages.
 
 ## Autoplay restarts from the first slide instead of stopping
 

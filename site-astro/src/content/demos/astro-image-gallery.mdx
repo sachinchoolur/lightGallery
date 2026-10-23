@@ -1,0 +1,377 @@
+---
+title: 'Astro image gallery with lightbox'
+description:
+    'Astro image gallery demo: a lightbox on astro:assets thumbnails with
+    the vanilla lightgallery package in a plain .astro page, no framework
+    on the client, plus the same gallery as a React island.'
+lead:
+    'An Astro page is static HTML with a script, which is exactly what the
+    vanilla <code>lightgallery</code> package wants: the thumbnail grid is
+    built at render time from <code>astro:assets</code>, and one
+    <code>&lt;script&gt;</code> turns it into a lightbox, with no
+    framework runtime on the client. For sites that already ship React,
+    the same gallery runs as a <code>@lightgallery/react</code> island.'
+date: 2026-10-14T08:00:00+00:00
+draft: false
+images: []
+menu:
+    demos:
+        parent: 'Demos'
+        name: 'Astro image gallery'
+weight: 27
+toc: true
+---
+
+import GalleryDemo from '../../components/shortcodes/GalleryDemo.astro';
+import SandboxLink from '../../components/shortcodes/SandboxLink.astro';
+
+#### Demo
+
+This site is built with Astro, and the gallery below is the pattern this
+page describes: an Astro component renders the thumbnails at build time,
+and a `<script>` tag imports the `lightgallery` package to turn them into
+a lightbox.
+
+<GalleryDemo size="xl" id="gallery-demo-animated-thumbnails" photos="morocco,facade" justified />
+
+<SandboxLink demo="image-gallery" framework="astro" />
+
+The sandbox is an Astro project with the files below: `index.astro` with
+the vanilla package and `react.astro` with the island. Its sample photos
+are remote files in plain `<img>` tags, since a sandbox cannot carry image
+files; with your own images under `src/`, the `<Image>` thumbnails work
+as shown below.
+
+### What you need to know
+
+| Question | Answer |
+| --- | --- |
+| Which package? | The vanilla `lightgallery` package in a plain `.astro` page. `@lightgallery/react` as an island if the site already ships React |
+| Does the grid render at build time? | Yes. The thumbnails are static HTML; the `<script>` only attaches the lightbox |
+| Can `astro:assets` be the thumbnail? | Yes. `<Image>` renders the thumbnail; `href` and `data-lg-size` describe the full image |
+| Can the lightbox slides be optimised too? | Yes. `getImage()` gives each slide a `srcset`, shown below |
+| Where does the CSS go? | Imported in the page or layout frontmatter; Astro bundles it |
+| View transitions with `<ClientRouter>`? | Create the gallery on `astro:page-load` and destroy it before the swap, shown below |
+| Server output with an adapter? | Same code. The script runs in the browser either way |
+| Content collections? | The `image()` schema helper gives each photo the same shape as an import |
+
+##### Install
+
+```bash
+npm install lightgallery
+```
+
+For the React island, add the integration and the React package:
+
+```bash
+npx astro add react
+npm install @lightgallery/react
+```
+
+##### 1. A page with the vanilla package
+
+Imported images carry their width and height, which the lightbox needs for
+the open-from-thumbnail animation (`data-lg-size`). `<Image>` renders a
+resized thumbnail; the link points at the full image, so the grid works
+before the script runs.
+
+```astro
+---
+// src/pages/gallery.astro
+import { Image } from 'astro:assets';
+
+import mountains from '../assets/photos/mountains.jpg';
+import forest from '../assets/photos/forest.jpg';
+import coast from '../assets/photos/coast.jpg';
+
+import 'lightgallery/css/lightgallery.css';
+import 'lightgallery/css/lg-thumbnail.css';
+import 'lightgallery/css/lg-zoom.css';
+
+const photos = [
+    { image: mountains, alt: 'Mountains at dawn', caption: 'Dolomites, Italy' },
+    { image: forest, alt: 'Forest path', caption: 'Black Forest, Germany' },
+    { image: coast, alt: 'Rocky coast', caption: 'Algarve, Portugal' },
+];
+---
+
+<div id="gallery" class="grid">
+    {
+        photos.map(({ image, alt, caption }) => (
+            <a href={image.src} data-lg-size={`${image.width}-${image.height}`} data-sub-html={caption}>
+                <Image src={image} width={400} alt={alt} />
+            </a>
+        ))
+    }
+</div>
+
+<script>
+    import lightGallery from 'lightgallery';
+    import lgThumbnail from 'lightgallery/plugins/thumbnail';
+    import lgZoom from 'lightgallery/plugins/zoom';
+
+    lightGallery(document.getElementById('gallery')!, {
+        plugins: [lgThumbnail, lgZoom],
+        thumbnail: { animateThumb: true },
+    });
+</script>
+
+<style>
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+    }
+    .grid :global(img) {
+        display: block;
+        width: 100%;
+        height: auto;
+    }
+</style>
+```
+
+Astro bundles the `<script>` as a module, so the imports resolve like any
+other project file and the package is in the page's JavaScript bundle,
+about 19 KB gzipped for the core plus the plugins you import. The
+thumbnail strip inside the lightbox reuses the `<img>` in each link; a
+`data-thumb` attribute points it at a different file.
+
+##### 2. Resized slides through the image service
+
+`<Image>` resizes the thumbnails on the page, but the lightbox slide above
+is the original file. The slides can go through the same service: every
+lightGallery package renders an image slide's `srcset` and `sizes` as real
+markup, and on a trigger they are `data-srcset` and `data-sizes`.
+`getImage()` is the function behind `<Image>`; it returns the URL and the
+`srcset` for a set of widths.
+
+```ts
+// src/lib/slide.ts
+import { getImage } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+// Never upscale: only candidates at or below the original width.
+const WIDTHS = [640, 1080, 1600, 2048];
+
+/** Trigger attributes for a lightbox slide served by the image service. */
+export async function slideAttributes(image: ImageMetadata) {
+    const full = await getImage({
+        src: image,
+        widths: WIDTHS.filter((width) => width <= image.width),
+        format: 'avif',
+    });
+    const thumb = await getImage({ src: image, width: 240, format: 'webp' });
+    return {
+        // The whole image, the fallback for a browser without srcset
+        // support; every current browser picks a candidate.
+        href: full.src,
+        'data-srcset': full.srcSet.attribute,
+        // The slide fills the viewport, so let the browser size for it.
+        'data-sizes': '100vw',
+        'data-thumb': thumb.src,
+        'data-lg-size': `${image.width}-${image.height}`,
+    };
+}
+```
+
+The page resolves the attributes in the frontmatter and spreads them on
+each link:
+
+```astro
+---
+import { Image } from 'astro:assets';
+
+import { slideAttributes } from '../lib/slide';
+import mountains from '../assets/photos/mountains.jpg';
+import forest from '../assets/photos/forest.jpg';
+import coast from '../assets/photos/coast.jpg';
+
+import 'lightgallery/css/lightgallery.css';
+import 'lightgallery/css/lg-thumbnail.css';
+import 'lightgallery/css/lg-zoom.css';
+
+const photos = [
+    { image: mountains, alt: 'Mountains at dawn', caption: 'Dolomites, Italy' },
+    { image: forest, alt: 'Forest path', caption: 'Black Forest, Germany' },
+    { image: coast, alt: 'Rocky coast', caption: 'Algarve, Portugal' },
+];
+const slides = await Promise.all(
+    photos.map(async (photo) => ({ ...photo, attributes: await slideAttributes(photo.image) })),
+);
+---
+
+<div id="gallery" class="grid">
+    {
+        slides.map(({ image, alt, caption, attributes }) => (
+            <a {...attributes} data-sub-html={caption}>
+                <Image src={image} width={400} widths={[400, 800]} sizes="(max-width: 768px) 50vw, 25vw" alt={alt} />
+            </a>
+        ))
+    }
+</div>
+```
+
+The zoom plugin takes the widest `srcset` candidate as the actual-size
+reference, so the actual-size button and double tap behave as they do
+with a plain image. One thing to know: a browser does not fetch a larger
+candidate because an image was scaled up with a transform, so a zoomed
+slide is as sharp as the candidate the browser chose for the viewport,
+which `data-sizes="100vw"` keeps at the full screen width. The
+[responsive loading guide](/docs/responsive-loading/) covers `sources`
+for art direction and the field names the framework packages use.
+
+##### 3. View transitions
+
+With `<ClientRouter>` the page's module scripts run once per visit, not
+once per navigation. Create the gallery on `astro:page-load`, which fires
+on the first load and after every swap, and destroy it before the next
+swap so the old instance does not outlive its elements:
+
+```astro
+---
+import { ClientRouter } from 'astro:transitions';
+---
+
+<head>
+    <ClientRouter />
+</head>
+
+<script>
+    import lightGallery from 'lightgallery';
+    import lgThumbnail from 'lightgallery/plugins/thumbnail';
+    import lgZoom from 'lightgallery/plugins/zoom';
+
+    let gallery: ReturnType<typeof lightGallery> | undefined;
+
+    document.addEventListener('astro:page-load', () => {
+        const el = document.getElementById('gallery');
+        if (el) {
+            gallery = lightGallery(el, { plugins: [lgThumbnail, lgZoom] });
+        }
+    });
+    document.addEventListener('astro:before-swap', () => {
+        gallery?.destroy();
+        gallery = undefined;
+    });
+</script>
+```
+
+##### 4. The same gallery as a React island
+
+If the site already ships React, `@lightgallery/react` renders the grid
+and the lightbox as one component. The island is server-rendered at build
+time, so the grid is in the HTML, and hydrates on load; nothing in the
+server HTML goes beyond the grid, since the lightbox DOM is created on
+the first open.
+
+```tsx
+// src/components/Gallery.tsx
+import type { ImageMetadata } from 'astro';
+import { LightGallery, LightGalleryItem } from '@lightgallery/react';
+import Thumbnail from '@lightgallery/react/plugins/thumbnail';
+import Zoom from '@lightgallery/react/plugins/zoom';
+
+export interface Photo {
+    image: ImageMetadata;
+    alt: string;
+    caption?: string;
+}
+
+export default function Gallery({ photos }: { photos: Photo[] }) {
+    return (
+        <LightGallery plugins={[Thumbnail, Zoom]} thumbnail={{ animateThumb: true }}>
+            <div className="grid">
+                {photos.map(({ image, alt, caption }) => (
+                    <LightGalleryItem
+                        key={image.src}
+                        href={image.src}
+                        item={{
+                            src: image.src,
+                            thumb: image.src,
+                            alt,
+                            caption,
+                            lgSize: `${image.width}-${image.height}`,
+                        }}
+                    >
+                        <img src={image.src} width={image.width} height={image.height} alt={alt} loading="lazy" />
+                    </LightGalleryItem>
+                ))}
+            </div>
+        </LightGallery>
+    );
+}
+```
+
+Imported images are plain objects, so they cross into the island as
+props. The CSS is imported in the page, as before:
+
+```astro
+---
+// src/pages/react.astro
+import Gallery from '../components/Gallery';
+
+import mountains from '../assets/photos/mountains.jpg';
+import forest from '../assets/photos/forest.jpg';
+import coast from '../assets/photos/coast.jpg';
+
+import 'lightgallery/css/lightgallery.css';
+import 'lightgallery/css/lg-thumbnail.css';
+import 'lightgallery/css/lg-zoom.css';
+
+const photos = [
+    { image: mountains, alt: 'Mountains at dawn', caption: 'Dolomites, Italy' },
+    { image: forest, alt: 'Forest path', caption: 'Black Forest, Germany' },
+    { image: coast, alt: 'Rocky coast', caption: 'Algarve, Portugal' },
+];
+---
+
+<Gallery client:load photos={photos} />
+```
+
+`client:visible` instead of `client:load` defers the React bundle until
+the grid scrolls into view; the grid itself is in the HTML either way. To
+resize the island's thumbnails, call `getImage()` in the frontmatter and
+pass the resulting URLs in place of `image.src`. The
+[React package docs](/docs/react/) list the full prop surface, and the
+[React image gallery demo](/demos/react-image-gallery/) shows the
+controlled mode.
+
+##### Photos from a content collection
+
+The `image()` schema helper turns a path in a collection entry into the
+same `ImageMetadata` object an import gives, so an album defined in
+content works with every sample above:
+
+```ts
+// src/content.config.ts
+import { defineCollection, z } from 'astro:content';
+import { glob } from 'astro/loaders';
+
+const albums = defineCollection({
+    loader: glob({ pattern: '**/*.md', base: './src/albums' }),
+    schema: ({ image }) =>
+        z.object({
+            title: z.string(),
+            photos: z.array(
+                z.object({
+                    image: image(),
+                    alt: z.string(),
+                    caption: z.string().optional(),
+                }),
+            ),
+        }),
+});
+
+export const collections = { albums };
+```
+
+`entry.data.photos` is then the `photos` list from the first sample.
+
+### Does the lightbox hydrate with the page?
+
+With the vanilla package there is no hydration at all: the grid is static
+HTML and the script creates the lightbox DOM on the first open. With the
+island, React hydrates the grid and nothing else. For video in the
+lightbox, see the [video gallery demo](/demos/video-gallery/); the
+[getting started guide](/docs/getting-started/) covers the settings and
+plugins.

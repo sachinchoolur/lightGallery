@@ -42,6 +42,22 @@ export const FRAMEWORKS = {
         shared: ['demo.css', 'photos.ts'],
         output: '.next',
     },
+    // The Vue package inside a Nuxt project (`srcDir: 'src/'`, so the
+    // shared files land where Nuxt looks); only the demos with a `nuxt/`
+    // folder get one. `nuxt build` writes to `.output`.
+    nuxt: {
+        label: 'Nuxt',
+        open: 'src/components/Gallery.vue',
+        shared: ['demo.css', 'photos.ts'],
+        output: '.output',
+    },
+    // An Astro project: the vanilla package in a plain page and the React
+    // package as an island; only the demos with an `astro/` folder get one.
+    astro: {
+        label: 'Astro',
+        open: 'src/pages/index.astro',
+        shared: ['demo.css', 'photos.ts'],
+    },
 };
 
 /**

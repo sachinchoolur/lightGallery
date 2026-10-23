@@ -181,6 +181,10 @@ different plugin sets. Order matters for slide wrappers: put `Zoom` before
   hydration.
 - Import the CSS globally (`nuxt.config` `css: ['lightgallery/css/...']`).
 
+The [Nuxt image gallery demo](/demos/nuxt-image-gallery/) walks through a
+server-rendered page with `<NuxtImg>` thumbnails and slides served by the
+image module.
+
 ## Accessibility
 
 The open gallery is a modal dialog (`role="dialog"`, `aria-modal`, an

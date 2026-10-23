@@ -43,11 +43,18 @@ function inline(html: string): string {
         .replace(/<a\s+href="([^"]+)"[^>]*>(.*?)<\/a>/g, (_m, href, text) =>
             `[${text}](${href.startsWith('/') ? SITE + href : href})`,
         )
-        .replace(/<code>(.*?)<\/code>/g, '`$1`')
+        // A code span renders entities literally, so decode the ones a
+        // lead needs to write `<ClientOnly>` in HTML. The brackets are
+        // held back until the tags are gone, or they would be stripped too.
+        .replace(/<code>(.*?)<\/code>/g, (_m, code: string) =>
+            `\`${code.replace(/&lt;/g, '\u0001').replace(/&gt;/g, '\u0002').replace(/&quot;/g, '"').replace(/&amp;/g, '&')}\``,
+        )
         .replace(/<\/?(b|strong)>/g, '**')
         .replace(/<\/?(i|em)>/g, '_')
         .replace(/<br\s*\/?>/g, ' ')
         .replace(/<[^>]+>/g, '')
+        .replace(/\u0001/g, '<')
+        .replace(/\u0002/g, '>')
         .replace(/\s+/g, ' ')
         .trim();
 }

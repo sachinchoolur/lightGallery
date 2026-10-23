@@ -54,8 +54,10 @@ export const DEMO_GROUPS: DemoGroup[] = [
             'nextjs-image-gallery',
             'vue-image-gallery',
             'vue-video-gallery',
+            'nuxt-image-gallery',
             'angular-image-gallery',
             'angular-video-gallery',
+            'astro-image-gallery',
         ],
     },
     {
@@ -95,12 +97,14 @@ export const demoGroupOf = (slug: string): DemoGroup | undefined =>
 
 /**
  * Framework badge for the packages that have their own demo pages. The
- * Next.js page is the React package in a Next.js app, so it wears React.
+ * Next.js page is the React package in a Next.js app, so it wears React,
+ * and the Nuxt page wears Vue. The Astro page is the vanilla package
+ * first, so it wears none.
  */
 export const demoFramework = (slug: string): 'React' | 'Vue' | 'Angular' | null =>
     slug.startsWith('react-') || slug.startsWith('nextjs-')
         ? 'React'
-        : slug.startsWith('vue-')
+        : slug.startsWith('vue-') || slug.startsWith('nuxt-')
           ? 'Vue'
           : slug.startsWith('angular-')
             ? 'Angular'

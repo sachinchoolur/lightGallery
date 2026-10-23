@@ -86,6 +86,12 @@ export default defineConfig({
             process.env.NODE_ENV === 'production'
                 ? 'node_modules/.vite-prod'
                 : 'node_modules/.vite',
+        // The sandbox projects are read as text (`?raw`) and handed to
+        // StackBlitz; nothing in them is compiled here. Without this, Vite
+        // would still run its TypeScript transform on their `.ts` files and
+        // parse the nearest tsconfig.json, which for the Nuxt template
+        // references files only `nuxt prepare` generates.
+        esbuild: { exclude: [/\/sandboxes\//] },
         css: {
             preprocessorOptions: {
                 scss: {

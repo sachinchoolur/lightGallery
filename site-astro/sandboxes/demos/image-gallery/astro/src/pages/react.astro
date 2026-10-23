@@ -1,0 +1,25 @@
+---
+// The React package as an island: rendered at build time, hydrated on
+// load. For sites that already ship React.
+import Gallery from '../components/Gallery';
+import { photos } from '../photos';
+
+import 'lightgallery/css/lightgallery.css';
+import 'lightgallery/css/lg-thumbnail.css';
+import 'lightgallery/css/lg-zoom.css';
+import '../demo.css';
+---
+
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>lightGallery Astro example, React island</title>
+    </head>
+    <body>
+        <h1>lightGallery image gallery, React island</h1>
+        <p><a href="/">The same gallery with the vanilla package</a></p>
+
+        <Gallery client:load photos={photos} />
+    </body>
+</html>

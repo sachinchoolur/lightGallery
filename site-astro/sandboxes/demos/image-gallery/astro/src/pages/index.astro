@@ -1,0 +1,50 @@
+---
+// A plain Astro page with the vanilla `lightgallery` package: no framework
+// runtime on the client. The grid is static HTML built from the photo
+// list; the script at the bottom turns it into a lightbox.
+//
+// The sample photos are remote files, so plain <img> tags show them. With
+// your own images under src/, render the thumbnails with <Image> from
+// astro:assets instead; the imported image carries the width and height
+// that data-lg-size needs.
+import { photos } from '../photos';
+
+import 'lightgallery/css/lightgallery.css';
+import 'lightgallery/css/lg-thumbnail.css';
+import 'lightgallery/css/lg-zoom.css';
+import '../demo.css';
+---
+
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>lightGallery Astro example</title>
+    </head>
+    <body>
+        <h1>lightGallery image gallery</h1>
+        <p><a href="/react/">The same gallery as a React island</a></p>
+
+        <!-- Each link points at the full image; data-lg-size is its
+             WIDTH-HEIGHT, which lets the image open from its thumbnail. -->
+        <div id="gallery" class="gallery">
+            {
+                photos.map((photo) => (
+                    <a href={photo.src} data-lg-size={photo.lgSize}>
+                        <img src={photo.thumb} width="360" height="240" alt={photo.alt} />
+                    </a>
+                ))
+            }
+        </div>
+
+        <script>
+            import lightGallery from 'lightgallery';
+            import lgThumbnail from 'lightgallery/plugins/thumbnail';
+            import lgZoom from 'lightgallery/plugins/zoom';
+
+            lightGallery(document.getElementById('gallery')!, {
+                plugins: [lgThumbnail, lgZoom],
+            });
+        </script>
+    </body>
+</html>

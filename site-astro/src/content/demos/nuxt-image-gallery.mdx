@@ -1,0 +1,460 @@
+---
+title: 'Nuxt image gallery with lightbox'
+description:
+    'Nuxt image gallery demo: the native @lightgallery/vue component in a
+    server-rendered Nuxt page, NuxtImg thumbnails, no ClientOnly wrapper,
+    with thumbnails, zoom and captions in the lightbox.'
+lead:
+    '@lightgallery/vue works in Nuxt as it is: the grid of thumbnails
+    renders on the server, the lightbox teleports into the page after
+    hydration, and no <code>&lt;ClientOnly&gt;</code> wrapper is needed.
+    This page builds a Nuxt 4 gallery with <code>&lt;NuxtImg&gt;</code>
+    thumbnails and slides served by the image module. The component API is
+    in the <a href="/docs/vue/">Vue package docs</a>.'
+date: 2026-10-14T08:00:00+00:00
+draft: false
+images: []
+menu:
+    demos:
+        parent: 'Demos'
+        name: 'Nuxt image gallery'
+weight: 24
+toc: true
+---
+
+import GalleryDemo from '../../components/shortcodes/GalleryDemo.astro';
+import SandboxLink from '../../components/shortcodes/SandboxLink.astro';
+
+#### Demo
+
+Click any thumbnail. The `@lightgallery/vue` component renders the same
+markup and runs the same gallery logic in a Nuxt page; the shared headless
+core keeps the behavior identical across all four packages.
+
+<GalleryDemo size="xl" id="gallery-demo-animated-thumbnails" photos="desert,warm" justified />
+
+<SandboxLink demo="image-gallery" framework="nuxt" />
+
+The sandbox is a Nuxt 4 project with the files below. It uses plain
+`<img>` thumbnails, because the image module's optimiser (a native
+library) cannot run inside StackBlitz's in-browser Node.
+
+### What you need to know
+
+| Question | Answer |
+| --- | --- |
+| Does it render on the server? | Yes. The trigger grid is plain markup in the HTML; the lightbox `<Teleport>` mounts on the client after hydration |
+| Do I need `<ClientOnly>`? | No. Every entry imports without browser globals, and the overlay never server-renders, so there is nothing to mismatch |
+| Can `<NuxtImg>` be the thumbnail? | Yes. Put it inside `<LgItem>`; the lightbox slide uses `item.src` |
+| Can the lightbox slides use the image module? | Yes. `useImage().getSizes()` gives each slide a `srcset` of resized URLs, shown below |
+| Where does the CSS go? | In `nuxt.config`, under `css` |
+| Where does the gallery live? | In any component. No `.client.vue` suffix and no `onMounted` guard |
+| Remote images? | The lightbox slide is a plain `<img>`, so `image.domains` is only needed for the `<NuxtImg>` thumbnails |
+| Deep links with the hash plugin? | They work; the URL hash is read after hydration |
+| `nuxt generate`? | Same code. The grid is in the prerendered HTML, the lightbox mounts on load |
+
+##### Install
+
+```bash
+npm install @lightgallery/vue lightgallery
+```
+
+The image module is optional; the samples below use it for the thumbnails
+and, further down, for the slides:
+
+```bash
+npx nuxi module add image
+```
+
+##### 1. Styles in nuxt.config
+
+The Vue package ships no CSS; the stylesheets come from the `lightgallery`
+package. List them once in `nuxt.config.ts`:
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+    modules: ['@nuxt/image'],
+    css: [
+        'lightgallery/css/lightgallery.css',
+        'lightgallery/css/lg-thumbnail.css',
+        'lightgallery/css/lg-zoom.css',
+    ],
+});
+```
+
+##### 2. The photo list
+
+Nuxt has no static image import that carries the dimensions, so the list
+states them: the lightbox needs the full image's width and height for the
+open-from-thumbnail animation (`lgSize`). Files under `public/` are served
+as they are and are what the image module resizes.
+
+```ts
+// app/photos.ts
+export interface Photo {
+    /** Full-size image under public/. */
+    src: string;
+    width: number;
+    height: number;
+    alt: string;
+    caption?: string;
+}
+
+export const photos: Photo[] = [
+    { src: '/photos/mountains.jpg', width: 1600, height: 1067, alt: 'Mountains at dawn', caption: 'Dolomites, Italy' },
+    { src: '/photos/forest.jpg', width: 1600, height: 2400, alt: 'Forest path', caption: 'Black Forest, Germany' },
+    { src: '/photos/coast.jpg', width: 1600, height: 1067, alt: 'Rocky coast', caption: 'Algarve, Portugal' },
+];
+```
+
+##### 3. The gallery component
+
+`<NuxtImg>` is the thumbnail on the page; the lightbox slide is the file
+itself. The grid uses uniform 3:2 cells, so `fit="cover"` crops the
+resized thumbnail to the cell while the lightbox shows the whole photo.
+
+```vue
+<!-- app/components/Gallery.vue -->
+<script setup lang="ts">
+import { computed } from 'vue';
+import { LightGallery, LgItem, type LgGalleryItem } from '@lightgallery/vue';
+import Thumbnail from '@lightgallery/vue/plugins/thumbnail';
+import Zoom from '@lightgallery/vue/plugins/zoom';
+
+import type { Photo } from '~/photos';
+
+const props = defineProps<{ photos: Photo[] }>();
+
+const plugins = [Thumbnail, Zoom];
+
+const items = computed<LgGalleryItem[]>(() =>
+    props.photos.map(({ src, width, height, alt, caption }) => ({
+        src,
+        thumb: src,
+        alt,
+        caption,
+        lgSize: `${width}-${height}`,
+    })),
+);
+</script>
+
+<template>
+    <LightGallery :plugins="plugins" :thumbnail="{ animateThumb: true }">
+        <div class="grid">
+            <LgItem v-for="(photo, i) of photos" :key="photo.src" :item="items[i]">
+                <NuxtImg
+                    :src="photo.src"
+                    :alt="photo.alt"
+                    width="400"
+                    height="267"
+                    fit="cover"
+                    sizes="50vw md:25vw"
+                    format="webp"
+                    loading="lazy"
+                />
+            </LgItem>
+        </div>
+    </LightGallery>
+</template>
+
+<style scoped>
+.grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+.grid img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+</style>
+```
+
+`<LgItem>` renders a link to `item.src`, so the grid works before the
+JavaScript arrives. `thumb` is what the thumbnail strip inside the
+lightbox shows; here it is the same file as the slide, and the next
+section replaces both with resized variants.
+
+##### 4. The page
+
+Components under `app/components/` are auto-imported, so the page only
+hands over the list:
+
+```vue
+<!-- app/pages/index.vue (or app.vue) -->
+<script setup lang="ts">
+import { photos } from '~/photos';
+</script>
+
+<template>
+    <main>
+        <h1>Photos</h1>
+        <Gallery :photos="photos" />
+    </main>
+</template>
+```
+
+##### Resized slides through the image module
+
+`<NuxtImg>` resizes the thumbnails on the page, but the lightbox slide
+above is the original file. The slides can go through the same module:
+every lightGallery package renders an image slide's `srcset` and `sizes`
+as real markup, so a `srcset` of resized URLs makes the browser pick a
+WebP or AVIF sized for the screen it is on. `useImage()` is the module's
+composable; `getSizes()` returns the `srcset` and `sizes` that
+`<NuxtImg>` would render for the same props.
+
+```ts
+// app/composables/useSlides.ts
+import { computed, toValue, type MaybeRefOrGetter } from 'vue';
+import type { LgGalleryItem } from '@lightgallery/vue';
+
+import type { Photo } from '~/photos';
+
+/** Lightbox slides whose images come from the Nuxt image module. */
+export function useSlides(photos: MaybeRefOrGetter<Photo[]>) {
+    const img = useImage();
+    return computed<LgGalleryItem[]>(() =>
+        toValue(photos).map(({ src, width, height, alt, caption }) => {
+            // One candidate per entry in `image.screens`, for a slide
+            // that fills the viewport.
+            const slide = img.getSizes(src, {
+                sizes: '100vw',
+                modifiers: { format: 'webp', quality: 80 },
+            });
+            return {
+                // The original stays the fallback for a browser without
+                // srcset support; every current browser picks a candidate.
+                src,
+                srcset: slide.srcset,
+                sizes: slide.sizes,
+                thumb: img(src, { width: 320, height: 213, fit: 'cover', format: 'webp' }),
+                alt,
+                caption,
+                lgSize: `${width}-${height}`,
+            };
+        }),
+    );
+}
+```
+
+Use it where the items are built; composables under `app/composables/`
+are auto-imported like components:
+
+```vue
+<!-- app/components/Gallery.vue -->
+<script setup lang="ts">
+import { LightGallery, LgItem } from '@lightgallery/vue';
+import Thumbnail from '@lightgallery/vue/plugins/thumbnail';
+import Zoom from '@lightgallery/vue/plugins/zoom';
+
+import type { Photo } from '~/photos';
+
+const props = defineProps<{ photos: Photo[] }>();
+
+const items = useSlides(() => props.photos);
+</script>
+
+<template>
+    <LightGallery :plugins="[Thumbnail, Zoom]" :thumbnail="{ animateThumb: true }">
+        <div class="grid">
+            <LgItem v-for="(photo, i) of photos" :key="photo.src" :item="items[i]">
+                <NuxtImg :src="photo.src" :alt="photo.alt" width="400" height="267" fit="cover" sizes="50vw md:25vw" format="webp" loading="lazy" />
+            </LgItem>
+        </div>
+    </LightGallery>
+</template>
+```
+
+The candidates follow `image.screens`, which by default runs past the
+width of most originals; the built-in provider does not enlarge, so the
+larger entries serve the original and cost nothing. The zoom plugin takes
+the widest `srcset` candidate as the actual-size reference, so the
+actual-size button and double tap behave as they do with a plain image.
+One thing to know: a browser does not fetch a larger candidate because an
+image was scaled up with a transform, so a zoomed slide is as sharp as
+the candidate the browser chose for the viewport, which `sizes: '100vw'`
+keeps at the full screen width. The
+[responsive loading guide](/docs/responsive-loading/) covers `sources`
+for art direction and the `data-*` form of the same fields.
+
+##### Images from a CMS or an API
+
+With remote images there is no file to measure, so the dimensions come
+from your data. Fetch on the server with `useFetch`, build the items from
+the response and keep `lgSize` as `WIDTH-HEIGHT` of the full-size file:
+
+```vue
+<script setup lang="ts">
+import { computed } from 'vue';
+import { LightGallery, LgItem, type LgGalleryItem } from '@lightgallery/vue';
+import Thumbnail from '@lightgallery/vue/plugins/thumbnail';
+
+interface Asset {
+    url: string;
+    width: number;
+    height: number;
+    alt: string;
+}
+
+// Fetched during server rendering; the client reuses the payload.
+const { data: assets } = await useFetch<Asset[]>('/api/assets');
+
+const items = computed<LgGalleryItem[]>(() =>
+    (assets.value ?? []).map((asset) => ({
+        src: asset.url,
+        thumb: `${asset.url}?w=480`,
+        alt: asset.alt,
+        lgSize: `${asset.width}-${asset.height}`,
+    })),
+);
+</script>
+
+<template>
+    <LightGallery :plugins="[Thumbnail]">
+        <div class="grid">
+            <LgItem v-for="(item, i) of items" :key="item.src" :item="item">
+                <img
+                    :src="item.thumb"
+                    :alt="item.alt"
+                    width="480"
+                    :height="Math.round((480 * assets![i].height) / assets![i].width)"
+                    loading="lazy"
+                />
+            </LgItem>
+        </div>
+    </LightGallery>
+</template>
+```
+
+To run the remote thumbnails through `<NuxtImg>` instead, add the host to
+`image.domains` or configure the CMS's provider; the lightbox slides need
+neither, since they are plain `<img>` elements.
+
+##### Loading the lightbox on demand
+
+Nothing above needs a lazy import. If you want the lightbox and its CSS
+out of the page's first JavaScript bundle, split the gallery in two: a
+small component that renders the grid and remembers which photo was
+clicked, and a lightbox component that `defineAsyncComponent` loads on
+the first click. The grid still renders on the server, and the clicked
+thumbnail's position goes to the lightbox as `origin-rect`, so the
+open-from-thumbnail animation survives the split.
+
+```vue
+<!-- app/components/LazyGallery.vue -->
+<script setup lang="ts">
+import { computed, defineAsyncComponent, ref } from 'vue';
+import type { LgGalleryItem, LgGalleryProps } from '@lightgallery/vue';
+
+import type { Photo } from '~/photos';
+
+// Loaded on the first click, never part of the page's first bundle.
+const Lightbox = defineAsyncComponent(() => import('./Lightbox.vue'));
+
+type OriginRect = NonNullable<LgGalleryProps['originRect']>;
+
+const props = defineProps<{ photos: Photo[] }>();
+
+const mounted = ref(false);
+const open = ref(false);
+const index = ref(0);
+const origin = ref<OriginRect | null>(null);
+
+const items = computed<LgGalleryItem[]>(() =>
+    props.photos.map(({ src, width, height, alt, caption }) => ({
+        src,
+        thumb: src,
+        alt,
+        caption,
+        lgSize: `${width}-${height}`,
+    })),
+);
+
+function show(i: number, event: MouseEvent) {
+    event.preventDefault();
+    // Where the slide flies out from and back to.
+    const link = event.currentTarget as HTMLAnchorElement;
+    const rect = (link.querySelector('img') ?? link).getBoundingClientRect();
+    origin.value = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    index.value = i;
+    mounted.value = true;
+    open.value = true;
+}
+</script>
+
+<template>
+    <div class="grid">
+        <a v-for="(photo, i) of photos" :key="photo.src" :href="photo.src" @click="show(i, $event)">
+            <NuxtImg :src="photo.src" :alt="photo.alt" width="400" height="267" fit="cover" sizes="50vw md:25vw" format="webp" loading="lazy" />
+        </a>
+    </div>
+    <Lightbox
+        v-if="mounted"
+        :slides="items"
+        v-model:open="open"
+        v-model:index="index"
+        :origin-rect="origin"
+    />
+</template>
+```
+
+The lightbox component is the controlled form of the gallery with its
+own CSS imports, so the stylesheets load with its chunk instead of
+through `nuxt.config`:
+
+```vue
+<!-- app/components/Lightbox.vue -->
+<script setup lang="ts">
+import { LightGallery, type LgGalleryItem, type LgGalleryProps } from '@lightgallery/vue';
+import Thumbnail from '@lightgallery/vue/plugins/thumbnail';
+import Zoom from '@lightgallery/vue/plugins/zoom';
+
+import 'lightgallery/css/lightgallery.css';
+import 'lightgallery/css/lg-thumbnail.css';
+import 'lightgallery/css/lg-zoom.css';
+
+defineProps<{
+    slides: LgGalleryItem[];
+    originRect: LgGalleryProps['originRect'];
+}>();
+
+const open = defineModel<boolean>('open', { default: false });
+const index = defineModel<number>('index', { default: 0 });
+</script>
+
+<template>
+    <LightGallery
+        :slides="slides"
+        v-model:open="open"
+        v-model:index="index"
+        :origin-rect="originRect"
+        :plugins="[Thumbnail, Zoom]"
+        :thumbnail="{ animateThumb: true }"
+    />
+</template>
+```
+
+The component stays mounted after the first open, so later opens are
+instant and the close animation runs to the end. The cost is that the
+first click waits for the chunk to download, about 19 KB gzipped for the
+core plus the plugins you import. Keep the links' `href` pointing at the
+full image, as above, so the grid still works before the JavaScript
+arrives.
+
+### Does the lightbox hydrate with the page?
+
+The lightbox DOM does not exist until the first open, so there is nothing
+to hydrate and nothing in the server HTML beyond the grid. The plugins
+you import are in the page's JavaScript bundle; import only the ones you
+use.
+
+### Opening the gallery from a button
+
+Controlled mode skips the trigger grid: pass `:slides`, own the open state
+with `v-model:open` and the slide with `v-model:index`. The [Vue image
+gallery demo](/demos/vue-image-gallery/) shows it, and the
+[Vue package docs](/docs/vue/) list the full prop surface. For video in
+the lightbox, see the [Vue video gallery](/demos/vue-video-gallery/).
