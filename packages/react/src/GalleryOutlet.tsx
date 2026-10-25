@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+    getDragMode,
     fitImageSize,
     formatSlideAnnouncement,
     getCenterCloseTransform,
@@ -695,11 +696,11 @@ export function GalleryOutlet({
     const commitTouchNavigation = useEventCallback(
         (target: number, direction: SlideDirection) => {
             fromTouchRef.current = true;
-            // Drags animate as slide whatever the mode (2.x adds lg-slide
-            // for the release animation); the gesture layer restores it via
-            // settleTouchNavigation once its spring settles — a fixed timer
-            // here could revert mid-flight.
-            if (settings.mode !== 'lg-slide') {
+            // A mode that does not follow the finger animates as slide
+            // (2.x adds lg-slide for the release animation); the gesture
+            // layer restores it via settleTouchNavigation once its spring
+            // settles — a fixed timer here could revert mid-flight.
+            if (getDragMode(settings.mode) !== settings.mode) {
                 setTouchSlideMode(true);
             }
             actions.navigate(target, direction);

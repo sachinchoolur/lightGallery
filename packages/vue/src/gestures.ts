@@ -1,7 +1,9 @@
 import { onScopeDispose, watch, type Ref } from 'vue';
 import {
+    getDragCommitDistance,
+    getDragFrame,
+    getDragMode,
     getEdgeFrictionedDelta,
-    getHorizontalDragTransforms,
     getSwipeAxis,
     getSwipeReleaseVerdict,
     getWindowedVelocity,
@@ -106,6 +108,30 @@ export function useGalleryGestures(options: GalleryGesturesOptions): void {
     const getDirection = (): 'ltr' | 'rtl' =>
         settings().direction === 'rtl' ? 'rtl' : 'ltr';
 
+    // One gesture frame onto the slide trio: transform and opacity in the
+    // mode's drag geometry (getDragFrame). Inline opacity is what keeps a
+    // crossfade mode's hidden neighbor hidden while lg-dragging has the
+    // transitions off.
+    function applyDragFrame(
+        els: NonNullable<DragSession['els']>,
+        deltaX: number,
+        width: number,
+    ): void {
+        const frame = getDragFrame(
+            getDragMode(settings().mode),
+            deltaX,
+            width,
+            getDirection(),
+        );
+        (['current', 'prev', 'next'] as const).forEach((key) => {
+            const slide = els[key];
+            if (slide) {
+                slide.style.transform = frame[key].transform;
+                slide.style.opacity = String(frame[key].opacity);
+            }
+        });
+    }
+
     function stopReleaseSpring(): void {
         springCancel?.();
         springCancel = null;
@@ -161,12 +187,19 @@ export function useGalleryGestures(options: GalleryGesturesOptions): void {
         settled.forEach((slide) => {
             slide.style.transform = '';
         });
-        // The gesture forced lg-slide geometry onto whatever mode is
-        // configured; drop it inside the same suppressed frame. The
-        // framework's own state flip lands a render later, once
-        // transitions are live, and every slide then animates from the
-        // slide-mode resting place to the configured one.
-        if (settings().mode !== 'lg-slide') {
+        // Opacity on every slide: the drag frame writes it inline, and a
+        // stale value would hold a flying slide back from its CSS fade.
+        el?.querySelectorAll<HTMLElement>('.lg-item').forEach((slide) => {
+            slide.style.opacity = '';
+        });
+        // A mode that does not follow the finger had lg-slide geometry
+        // forced onto it for the gesture; drop it inside the same
+        // suppressed frame. The framework's own state flip lands a
+        // render later, once transitions are live, and every slide then
+        // animates from the slide-mode resting place to the configured
+        // one.
+        const mode = settings().mode;
+        if (getDragMode(mode) !== mode) {
             el?.classList.remove('lg-slide');
         }
         // Flush the snap before transitions come back.
@@ -245,7 +278,8 @@ export function useGalleryGestures(options: GalleryGesturesOptions): void {
             const width = els.current?.offsetWidth || el?.offsetWidth || 0;
             // Rubber-band past the gallery ends: a missing neighbor in
             // the drag direction means there is nothing there.
-            const transforms = getHorizontalDragTransforms(
+            applyDragFrame(
+                els,
                 getEdgeFrictionedDelta(
                     deltaX,
                     !!els.prev,
@@ -253,17 +287,7 @@ export function useGalleryGestures(options: GalleryGesturesOptions): void {
                     getDirection(),
                 ),
                 width,
-                getDirection(),
             );
-            if (els.current) {
-                els.current.style.transform = transforms.current;
-            }
-            if (els.prev) {
-                els.prev.style.transform = transforms.prev;
-            }
-            if (els.next) {
-                els.next.style.transform = transforms.next;
-            }
         } else if (settings().swipeToClose) {
             el?.parentElement?.classList.add('lg-dragging-vertical');
             const effects = getVerticalDragEffects(
@@ -308,20 +332,7 @@ export function useGalleryGestures(options: GalleryGesturesOptions): void {
         springCancel = runSprings(
             [{ from: deltaX, velocity: velocityX, target: 0 }],
             ([x]) => {
-                const transforms = getHorizontalDragTransforms(
-                    x!,
-                    width,
-                    getDirection(),
-                );
-                if (els.current) {
-                    els.current.style.transform = transforms.current;
-                }
-                if (els.prev) {
-                    els.prev.style.transform = transforms.prev;
-                }
-                if (els.next) {
-                    els.next.style.transform = transforms.next;
-                }
+                applyDragFrame(els, x!, width);
             },
             () => {
                 springCancel = null;
@@ -362,30 +373,17 @@ export function useGalleryGestures(options: GalleryGesturesOptions): void {
             settleTouchNavigation();
             return;
         }
-        // The x where the arriving slide's drag transform lands at 0:
-        // slideWidth + x + gutter(x) = 0  →  x = ∓ width·115/110.
+        // The x where the arriving slide lands centred in the mode's drag
+        // geometry (one width, plus the gutter for lg-slide).
         const springTarget =
             (verdict === 'next' ? -1 : 1) *
             (getDirection() === 'rtl' ? -1 : 1) *
-            ((width * 115) / 110);
+            getDragCommitDistance(settings().mode, width);
         navSpringActive = true;
         springCancel = runSprings(
             [{ from: deltaX, velocity: velocityX, target: springTarget }],
             ([x]) => {
-                const transforms = getHorizontalDragTransforms(
-                    x!,
-                    width,
-                    getDirection(),
-                );
-                if (els.current) {
-                    els.current.style.transform = transforms.current;
-                }
-                if (els.prev) {
-                    els.prev.style.transform = transforms.prev;
-                }
-                if (els.next) {
-                    els.next.style.transform = transforms.next;
-                }
+                applyDragFrame(els, x!, width);
             },
             () => {
                 springCancel = null;

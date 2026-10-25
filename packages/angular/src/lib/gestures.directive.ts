@@ -8,8 +8,10 @@ import {
     untracked,
 } from '@angular/core';
 import {
+    getDragCommitDistance,
+    getDragFrame,
+    getDragMode,
     getEdgeFrictionedDelta,
-    getHorizontalDragTransforms,
     getSwipeAxis,
     getSwipeReleaseVerdict,
     getWindowedVelocity,
@@ -154,6 +156,30 @@ export class LgGesturesDirective implements OnDestroy {
         return this.runtime.settings().direction === 'rtl' ? 'rtl' : 'ltr';
     }
 
+    // One gesture frame onto the slide trio: transform and opacity in the
+    // mode's drag geometry (getDragFrame). Inline opacity is what keeps a
+    // crossfade mode's hidden neighbor hidden while lg-dragging has the
+    // transitions off.
+    private applyDragFrame(
+        els: NonNullable<DragSession['els']>,
+        deltaX: number,
+        width: number,
+    ): void {
+        const frame = getDragFrame(
+            getDragMode(this.runtime.settings().mode),
+            deltaX,
+            width,
+            this.getDirection(),
+        );
+        (['current', 'prev', 'next'] as const).forEach((key) => {
+            const el = els[key];
+            if (el) {
+                el.style.transform = frame[key].transform;
+                el.style.opacity = String(frame[key].opacity);
+            }
+        });
+    }
+
     // Snap the dragged slides back to rest on a spring seeded with the
     // release velocity; lg-dragging stays on (transitions down) until it
     // settles, then the visuals are restored to the rendered state.
@@ -172,20 +198,7 @@ export class LgGesturesDirective implements OnDestroy {
         this.springCancel = runSprings(
             [{ from: deltaX, velocity: velocityX, target: 0 }],
             ([x]) => {
-                const transforms = getHorizontalDragTransforms(
-                    x!,
-                    width,
-                    this.getDirection(),
-                );
-                if (els.current) {
-                    els.current.style.transform = transforms.current;
-                }
-                if (els.prev) {
-                    els.prev.style.transform = transforms.prev;
-                }
-                if (els.next) {
-                    els.next.style.transform = transforms.next;
-                }
+                this.applyDragFrame(els, x!, width);
             },
             () => {
                 this.springCancel = null;
@@ -225,30 +238,17 @@ export class LgGesturesDirective implements OnDestroy {
             this.runtime.gestureHooks.settleTouchNavigation();
             return;
         }
-        // The x where the arriving slide's drag transform lands at 0:
-        // slideWidth + x + gutter(x) = 0  →  x = ∓ width·115/110.
+        // The x where the arriving slide lands centred in the mode's drag
+        // geometry (one width, plus the gutter for lg-slide).
         const springTarget =
             (verdict === 'next' ? -1 : 1) *
             (this.getDirection() === 'rtl' ? -1 : 1) *
-            ((width * 115) / 110);
+            getDragCommitDistance(this.runtime.settings().mode, width);
         this.navSpringActive = true;
         this.springCancel = runSprings(
             [{ from: deltaX, velocity: velocityX, target: springTarget }],
             ([x]) => {
-                const transforms = getHorizontalDragTransforms(
-                    x!,
-                    width,
-                    this.getDirection(),
-                );
-                if (els.current) {
-                    els.current.style.transform = transforms.current;
-                }
-                if (els.prev) {
-                    els.prev.style.transform = transforms.prev;
-                }
-                if (els.next) {
-                    els.next.style.transform = transforms.next;
-                }
+                this.applyDragFrame(els, x!, width);
             },
             () => {
                 this.springCancel = null;
@@ -322,12 +322,19 @@ export class LgGesturesDirective implements OnDestroy {
         settled.forEach((el) => {
             el.style.transform = '';
         });
-        // The gesture forced lg-slide geometry onto whatever mode is
-        // configured; drop it inside the same suppressed frame. The
-        // framework's own state flip lands a render later, once
-        // transitions are live, and every slide then animates from the
-        // slide-mode resting place to the configured one.
-        if (this.runtime.settings().mode !== 'lg-slide') {
+        // Opacity on every slide: the drag frame writes it inline, and a
+        // stale value would hold a flying slide back from its CSS fade.
+        outer.querySelectorAll<HTMLElement>('.lg-item').forEach((el) => {
+            el.style.opacity = '';
+        });
+        // A mode that does not follow the finger had lg-slide geometry
+        // forced onto it for the gesture; drop it inside the same
+        // suppressed frame. The framework's own state flip lands a
+        // render later, once transitions are live, and every slide then
+        // animates from the slide-mode resting place to the configured
+        // one.
+        const mode = this.runtime.settings().mode;
+        if (getDragMode(mode) !== mode) {
             outer.classList.remove('lg-slide');
         }
         // Flush the snap before transitions come back.
@@ -396,7 +403,8 @@ export class LgGesturesDirective implements OnDestroy {
             const width = els.current?.offsetWidth || outer.offsetWidth || 0;
             // Rubber-band past the gallery ends: a missing neighbor in
             // the drag direction means there is nothing there.
-            const transforms = getHorizontalDragTransforms(
+            this.applyDragFrame(
+                els,
                 getEdgeFrictionedDelta(
                     deltaX,
                     !!els.prev,
@@ -404,17 +412,7 @@ export class LgGesturesDirective implements OnDestroy {
                     this.getDirection(),
                 ),
                 width,
-                this.getDirection(),
             );
-            if (els.current) {
-                els.current.style.transform = transforms.current;
-            }
-            if (els.prev) {
-                els.prev.style.transform = transforms.prev;
-            }
-            if (els.next) {
-                els.next.style.transform = transforms.next;
-            }
         } else if (this.runtime.settings().swipeToClose) {
             outer.parentElement?.classList.add('lg-dragging-vertical');
             const effects = getVerticalDragEffects(

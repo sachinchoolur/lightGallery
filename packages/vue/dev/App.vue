@@ -13,6 +13,20 @@ import Video from '@lightgallery/vue/plugins/video';
 import Zoom from '@lightgallery/vue/plugins/zoom';
 import OriginCrop from '@lightgallery/vue/plugins/originCrop';
 import { JustifiedGrid } from '@lightgallery/vue/plugins/justified';
+import type { GalleryMode } from '@lightgallery/headless';
+
+/** Every transition mode, behind the picker of the transitions scenario. */
+const TRANSITION_MODES: GalleryMode[] = [
+    'lg-slide',
+    'lg-fade',
+    'lg-zoom-in',
+    'lg-zoom-in-big',
+    'lg-zoom-out',
+    'lg-zoom-out-big',
+    'lg-soft-zoom',
+    'lg-scale-up',
+    'lg-slide-skew',
+];
 
 const picsum = (id: number, w: number, h: number): string =>
     `https://picsum.photos/id/${id}/${w}/${h}`;
@@ -180,6 +194,11 @@ const SCENARIOS = [
         note: 'actualSize + infiniteZoom + icons — pinch, double-tap, drag.',
     },
     {
+        id: 'transitions',
+        title: 'Transitions',
+        note: 'Every mode behind a picker; all of them follow the finger on swipe and drag.',
+    },
+    {
         id: 'video',
         title: 'Video',
         note: 'YouTube / Vimeo / Wistia facades + HTML5 mp4; autoplayFirstVideo off.',
@@ -239,6 +258,9 @@ onUnmounted(() => window.removeEventListener('hashchange', onHashChange));
 const note = computed(
     () => SCENARIOS.find((entry) => entry.id === current.value)?.note ?? '',
 );
+
+// transitions scenario state
+const transitionMode = ref<GalleryMode>(TRANSITION_MODES[0]!);
 
 // dynamic scenario state
 const dynOpen = ref(false);
@@ -323,6 +345,35 @@ const lastEvent = ref('');
                     actualSize: true,
                     infiniteZoom: true,
                 }"
+            >
+                <div class="demo-grid">
+                    <LgItem v-for="item of items" :key="item.src" :item="item">
+                        <img :src="item.thumb" :alt="item.alt" />
+                    </LgItem>
+                </div>
+            </LightGallery>
+        </section>
+
+        <section v-else-if="current === 'transitions'">
+            <div class="demo-controls">
+                <label>
+                    mode
+                    <select v-model="transitionMode">
+                        <option
+                            v-for="mode of TRANSITION_MODES"
+                            :key="mode"
+                            :value="mode"
+                        >
+                            {{ mode }}
+                        </option>
+                    </select>
+                </label>
+            </div>
+            <!-- key remounts the gallery so the picked mode applies from scratch -->
+            <LightGallery
+                :key="transitionMode"
+                :mode="transitionMode"
+                :plugins="[Thumbnail, Zoom]"
             >
                 <div class="demo-grid">
                     <LgItem v-for="item of items" :key="item.src" :item="item">

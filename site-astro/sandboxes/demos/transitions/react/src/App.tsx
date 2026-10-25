@@ -10,8 +10,7 @@ export default function App() {
     return (
         <>
             <h1>lightGallery transitions</h1>
-            {/* Try 'lg-zoom-in', 'lg-slide-vertical', 'lg-rotate' or
-                'lg-tube'. */}
+            {/* Try 'lg-zoom-in', 'lg-soft-zoom' or 'lg-slide-skew'. */}
             <LightGallery mode="lg-fade">
                 <div className="gallery">
                     {photos.map((photo) => (

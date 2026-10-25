@@ -366,19 +366,49 @@ describe('LightGallery (core gallery)', () => {
                 <LightGallery
                     :slides="items"
                     :zoom-from-origin="false"
-                    mode="lg-lollipop"
+                    mode="lg-soft-zoom"
                 />
             `,
         });
         const wrapper = mount(Host, { attachTo: document.body });
         wrapper.findComponent(LightGallery).vm.openGallery(0);
         await settle();
-        expect(query('.lg-outer')!.classList.contains('lg-lollipop')).toBe(
+        expect(query('.lg-outer')!.classList.contains('lg-soft-zoom')).toBe(
             true,
         );
         wrapper.findComponent(LightGallery).vm.nextSlide();
         await nextTick();
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
+        wrapper.unmount();
+    });
+
+    it('renders a mode removed in 3.1 as lg-slide and warns once', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const Host = defineComponent({
+            components: { LightGallery },
+            setup: () => ({ items: ITEMS }),
+            template: `
+                <LightGallery
+                    :slides="items"
+                    :zoom-from-origin="false"
+                    mode="lg-tube"
+                />
+            `,
+        });
+        const wrapper = mount(Host, { attachTo: document.body });
+        wrapper.findComponent(LightGallery).vm.openGallery(0);
+        await settle();
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-slide')).toBe(true);
+        expect(outer.classList.contains('lg-tube')).toBe(false);
+        const removed = warn.mock.calls.filter((call) =>
+            String(call[0]).includes('"lg-tube"'),
+        );
+        expect(removed).toHaveLength(1);
+        expect(String(removed[0]![0])).toContain(
+            '/docs/migration/#transition-modes',
+        );
+        warn.mockRestore();
         wrapper.unmount();
     });
 });
@@ -971,7 +1001,6 @@ describe('closing without a thumbnail to return to', () => {
         expect(currentItem().style.transform).toContain('scale3d(');
         expect(currentItem().style.transform).not.toBe(CENTER);
     });
-
 });
 
 describe('iframe slides', () => {

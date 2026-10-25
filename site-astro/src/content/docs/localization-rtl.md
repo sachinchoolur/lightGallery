@@ -176,6 +176,5 @@ behavior on existing pages, RTL pages opt in with `'rtl'` or
     transforms).
 
 Everything is scoped to `.lg-container[dir='rtl']`, a forced-LTR
-gallery inside an RTL page stays untouched. The decorative horizontal
-transitions (`lg-slide-skew`, `lg-tube`, …) intentionally keep their
-LTR choreography.
+gallery inside an RTL page stays untouched. The `lg-slide-skew`
+transition intentionally keeps its LTR choreography.

@@ -7,8 +7,8 @@
 // and a forced-LTR gallery inside an RTL page stays untouched.
 //
 // Scope note: the default lg-slide mode, chrome, thumbnails, share
-// dropdown and comment drawer mirror here. The decorative horizontal
-// transitions (lg-slide-skew, lg-tube, …) keep their LTR choreography.
+// dropdown and comment drawer mirror here. The lg-slide-skew transition
+// keeps its LTR choreography.
 
 .lg-container[dir='rtl'] {
     // Prev/next arrows swap sides and point the other way.

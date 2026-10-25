@@ -134,14 +134,17 @@
         }
     }
 
-    // Remove transition while dragging
+    // Remove transition while dragging. Opacity is not forced here: the
+    // gesture writes it inline (getDragFrame), 1 for slide geometry and
+    // scrubbed for a crossfade mode. Forcing it would change the computed
+    // value when the class drops, and the mode's opacity transition would
+    // then play on a slide the gesture had already handed back.
     &.lg-css3.lg-dragging {
         .lg-item {
             &.lg-prev-slide,
             &.lg-next-slide,
             &.lg-current {
                 @include transition-duration(0s !important);
-                opacity: 1;
             }
         }
     }

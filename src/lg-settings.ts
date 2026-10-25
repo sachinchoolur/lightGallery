@@ -107,7 +107,10 @@ export type LightGallerySettings = Partial<
 
 export interface LightGalleryCoreSettings {
     /**
-     * Type of transition between images.
+     * Type of transition between images. Every mode follows the finger on
+     * swipe and drag. The decorative 2.x modes were removed in 3.1; a
+     * gallery still configured with one renders as `lg-slide` and warns
+     * once. See <a href="/demos/transitions/">Transitions</a>.
      */
     mode:
         | 'lg-slide'
@@ -116,31 +119,9 @@ export interface LightGalleryCoreSettings {
         | 'lg-zoom-in-big'
         | 'lg-zoom-out'
         | 'lg-zoom-out-big'
-        | 'lg-zoom-out-in'
-        | 'lg-zoom-in-out'
         | 'lg-soft-zoom'
         | 'lg-scale-up'
-        | 'lg-slide-circular'
-        | 'lg-slide-circular-vertical'
-        | 'lg-slide-vertical'
-        | 'lg-slide-vertical-growth'
-        | 'lg-slide-skew-only'
-        | 'lg-slide-skew-only-rev'
-        | 'lg-slide-skew-only-y'
-        | 'lg-slide-skew-only-y-rev'
-        | 'lg-slide-skew'
-        | 'lg-slide-skew-rev'
-        | 'lg-slide-skew-cross'
-        | 'lg-slide-skew-cross-rev'
-        | 'lg-slide-skew-ver'
-        | 'lg-slide-skew-ver-rev'
-        | 'lg-slide-skew-ver-cross'
-        | 'lg-slide-skew-ver-cross-rev'
-        | 'lg-lollipop'
-        | 'lg-lollipop-rev'
-        | 'lg-rotate'
-        | 'lg-rotate-rev'
-        | 'lg-tube';
+        | 'lg-slide-skew';
 
     /**
      * Slide animation CSS easing property

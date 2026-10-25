@@ -225,9 +225,10 @@ describe('useGalleryGestures', () => {
         // still none. Handing back first animates the snap, and the
         // outgoing slide is seen drifting toward the centre while its
         // fade is still running.
-        // A non-slide mode: the forced lg-slide geometry must be gone by
-        // the hand-back too, or the slides animate between the two modes.
-        const wrapper = await openAndLoad([], { mode: 'lg-fade' });
+        // A custom transition does not follow the finger: the forced lg-slide
+        // geometry must be gone by the hand-back too, or the slides animate
+        // between the two modes.
+        const wrapper = await openAndLoad([], { mode: 'lg-custom' });
         const item = query('.lg-item.lg-current')!;
         Object.defineProperty(item, 'offsetWidth', {
             value: 400,
@@ -277,9 +278,10 @@ describe('useGalleryGestures', () => {
     });
 
     it('springs the slide change and restores the forced slide mode at settle', async () => {
-        // A non-slide mode: the commit must force lg-slide for the flight
-        // and hand it back only when the spring settles (not on a timer).
-        const wrapper = await openAndLoad([], { mode: 'lg-fade' });
+        // A custom transition does not follow the finger: the commit must force
+        // lg-slide for the flight and hand it back only when the spring
+        // settles (not on a timer).
+        const wrapper = await openAndLoad([], { mode: 'lg-custom' });
 
         const item = query('.lg-item.lg-current')!;
         // jsdom measures 0 — a real width routes the release through the
@@ -296,7 +298,7 @@ describe('useGalleryGestures', () => {
 
         // Navigation commits immediately...
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
-        expect(query('.lg-outer')!.classList.contains('lg-fade')).toBe(true);
+        expect(query('.lg-outer')!.classList.contains('lg-custom')).toBe(true);
         expect(query('.lg-outer')!.classList.contains('lg-slide')).toBe(true);
         // ...while the spring still owns the visuals: the outgoing slide
         // keeps its inline transform, transitions are opted out inline.
@@ -307,6 +309,41 @@ describe('useGalleryGestures', () => {
         // Settle hands everything back to Vue.
         expect(item.style.transform).toBe('');
         expect(item.style.transitionProperty).toBe('');
+        expect(query('.lg-outer')!.classList.contains('lg-slide')).toBe(false);
+        wrapper.unmount();
+    });
+
+    it('scrubs a crossfade mode under the finger and springs it home in its own geometry', async () => {
+        // lg-fade follows the finger: opacity moves between the current
+        // slide and the one the drag reveals, lg-slide is never forced,
+        // and the release spring lands on the mode's own resting state.
+        const wrapper = await openAndLoad([], { mode: 'lg-fade' });
+        const item = query('.lg-item.lg-current')!;
+        Object.defineProperty(item, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        await settle();
+        const next = query('.lg-item.lg-next-slide')!;
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        expect(item.style.opacity).toBe('0.8');
+        expect(item.style.transform).toBe('translate3d(-3.5%, 0%, 0)');
+        expect(next.style.opacity).toBe('0.2');
+        expect(next.style.transform).toBe('translate3d(14%, 0%, 0)');
+        expect(query('.lg-outer')!.classList.contains('lg-slide')).toBe(false);
+
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointerup', { x: 120, y: 100 });
+        await settle();
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
+        expect(query('.lg-outer')!.classList.contains('lg-slide')).toBe(false);
+        expect(item.style.transitionProperty).toBe('none');
+
+        await advance(2000);
+        expect(item.style.opacity).toBe('');
+        expect(next.style.opacity).toBe('');
+        expect(item.style.transform).toBe('');
         expect(query('.lg-outer')!.classList.contains('lg-slide')).toBe(false);
         wrapper.unmount();
     });

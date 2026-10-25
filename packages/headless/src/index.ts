@@ -60,6 +60,8 @@ export {
     type ResolveSettingsOptions,
     type UserSettings,
     type VirtualizationSettings,
+    REMOVED_GALLERY_MODES,
+    resolveGalleryMode,
 } from './settings';
 
 export {
@@ -92,6 +94,17 @@ export {
     type SwipeReleaseVerdict,
     type VerticalDragEffects,
 } from './gestures';
+
+export {
+    CROSSFADE_DRAG_PARALLAX,
+    CROSSFADE_DRAG_RANGE,
+    DRAG_AWARE_MODES,
+    getDragCommitDistance,
+    getDragFrame,
+    getDragMode,
+    type DragFrame,
+    type DragSlideStyle,
+} from './drag-modes';
 
 export {
     CENTER_CLOSE_SCALE,

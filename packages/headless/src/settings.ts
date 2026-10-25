@@ -8,6 +8,11 @@
  * `index` are framework-layer props, not headless settings.
  */
 
+/**
+ * Transition modes. Every one follows the finger on swipe and drag (see
+ * `drag-modes.ts`). The decorative 2.x modes were removed in 3.1;
+ * `resolveGalleryMode` maps them to lg-slide with a warning.
+ */
 export type GalleryMode =
     | 'lg-slide'
     | 'lg-fade'
@@ -15,31 +20,58 @@ export type GalleryMode =
     | 'lg-zoom-in-big'
     | 'lg-zoom-out'
     | 'lg-zoom-out-big'
-    | 'lg-zoom-out-in'
-    | 'lg-zoom-in-out'
     | 'lg-soft-zoom'
     | 'lg-scale-up'
-    | 'lg-slide-circular'
-    | 'lg-slide-circular-vertical'
-    | 'lg-slide-vertical'
-    | 'lg-slide-vertical-growth'
-    | 'lg-slide-skew-only'
-    | 'lg-slide-skew-only-rev'
-    | 'lg-slide-skew-only-y'
-    | 'lg-slide-skew-only-y-rev'
-    | 'lg-slide-skew'
-    | 'lg-slide-skew-rev'
-    | 'lg-slide-skew-cross'
-    | 'lg-slide-skew-cross-rev'
-    | 'lg-slide-skew-ver'
-    | 'lg-slide-skew-ver-rev'
-    | 'lg-slide-skew-ver-cross'
-    | 'lg-slide-skew-ver-cross-rev'
-    | 'lg-lollipop'
-    | 'lg-lollipop-rev'
-    | 'lg-rotate'
-    | 'lg-rotate-rev'
-    | 'lg-tube';
+    | 'lg-slide-skew';
+
+/**
+ * The 2.x decorative transition modes removed in 3.1. A gallery
+ * configured with one renders as lg-slide and warns once per name.
+ */
+export const REMOVED_GALLERY_MODES = [
+    'lg-zoom-out-in',
+    'lg-zoom-in-out',
+    'lg-slide-circular',
+    'lg-slide-circular-vertical',
+    'lg-slide-vertical',
+    'lg-slide-vertical-growth',
+    'lg-slide-skew-only',
+    'lg-slide-skew-only-rev',
+    'lg-slide-skew-only-y',
+    'lg-slide-skew-only-y-rev',
+    'lg-slide-skew-rev',
+    'lg-slide-skew-cross',
+    'lg-slide-skew-cross-rev',
+    'lg-slide-skew-ver',
+    'lg-slide-skew-ver-rev',
+    'lg-slide-skew-ver-cross',
+    'lg-slide-skew-ver-cross-rev',
+    'lg-lollipop',
+    'lg-lollipop-rev',
+    'lg-rotate',
+    'lg-rotate-rev',
+    'lg-tube',
+] as const;
+
+const warnedRemovedModes = new Set<string>();
+
+/**
+ * Normalize a configured mode. A mode removed in 3.1 becomes lg-slide,
+ * with one console warning per name; any other value passes through
+ * untouched, so a custom transition keeps its own class.
+ */
+export function resolveGalleryMode(mode: string): GalleryMode {
+    if (!(REMOVED_GALLERY_MODES as readonly string[]).includes(mode)) {
+        return mode as GalleryMode;
+    }
+    if (!warnedRemovedModes.has(mode) && typeof console !== 'undefined') {
+        warnedRemovedModes.add(mode);
+        console.warn(
+            `lightGallery: the transition mode "${mode}" was removed in 3.1 and renders as lg-slide. See https://www.lightgalleryjs.com/docs/migration/#transition-modes`,
+        );
+    }
+    return 'lg-slide';
+}
 
 /** Where slide captions render (2.x `appendSubHtmlTo`, without selectors). */
 export type CaptionPosition = 'bar' | 'slide' | 'outer';
@@ -115,7 +147,12 @@ export interface GalleryCoreStrings {
 }
 
 export interface CoreSettings {
-    /** Type of transition between slides. */
+    /**
+     * Type of transition between slides. Every mode follows the finger on
+     * swipe and drag. The decorative 2.x modes were removed in 3.1
+     * (`REMOVED_GALLERY_MODES`); a gallery still configured with one
+     * renders as `lg-slide` and warns once.
+     */
     mode: GalleryMode;
 
     /** Slide animation CSS easing property. */
@@ -499,6 +536,7 @@ export function resolveSettings(
     if (!merged.closable) {
         merged.swipeToClose = false;
     }
+    merged.mode = resolveGalleryMode(merged.mode);
 
     return merged;
 }

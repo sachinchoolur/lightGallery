@@ -172,9 +172,10 @@ describe('horizontal swipe', () => {
     });
 
     it('springs the slide change and restores the forced slide mode at settle', () => {
-        // A non-slide mode: the commit must force lg-slide for the flight
-        // and hand it back only when the spring settles (not on a timer).
-        openAndLoad({ mode: 'lg-fade' });
+        // A custom transition does not follow the finger: the commit must force
+        // lg-slide for the flight and hand it back only when the spring
+        // settles (not on a timer).
+        openAndLoad({ mode: 'lg-custom' });
         const item = currentSlide();
         // jsdom measures 0 — a real width routes the release through the
         // navigation spring instead of the degenerate fallback.
@@ -198,6 +199,40 @@ describe('horizontal swipe', () => {
         // Settle hands everything back to React.
         expect(item.style.transform).toBe('');
         expect(item.style.transitionProperty).toBe('');
+        expect(document.querySelector('.lg-outer')).not.toHaveClass('lg-slide');
+    });
+
+    it('scrubs a crossfade mode under the finger and springs it home in its own geometry', () => {
+        // lg-fade follows the finger: opacity moves between the current
+        // slide and the one the drag reveals, lg-slide is never forced,
+        // and the release spring lands on the mode's own resting state.
+        openAndLoad({ mode: 'lg-fade' });
+        const item = currentSlide();
+        Object.defineProperty(item, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        const next = document.querySelector<HTMLElement>(
+            '.lg-item.lg-next-slide',
+        )!;
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        expect(item.style.opacity).toBe('0.8');
+        expect(item.style.transform).toBe('translate3d(-3.5%, 0%, 0)');
+        expect(next.style.opacity).toBe('0.2');
+        expect(next.style.transform).toBe('translate3d(14%, 0%, 0)');
+        expect(document.querySelector('.lg-outer')).not.toHaveClass('lg-slide');
+
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointerup', { x: 120, y: 100 });
+        expect(counterText()).toBe('2');
+        expect(document.querySelector('.lg-outer')).not.toHaveClass('lg-slide');
+        expect(item.style.transitionProperty).toBe('none');
+
+        tick(2000);
+        expect(item.style.opacity).toBe('');
+        expect(next.style.opacity).toBe('');
+        expect(item.style.transform).toBe('');
         expect(document.querySelector('.lg-outer')).not.toHaveClass('lg-slide');
     });
 
@@ -233,9 +268,10 @@ describe('horizontal swipe', () => {
         // still none. Handing back first animates the snap, and the
         // outgoing slide is seen drifting toward the centre while its
         // fade is still running.
-        // A non-slide mode: the forced lg-slide geometry must be gone by
-        // the hand-back too, or the slides animate between the two modes.
-        openAndLoad({ mode: 'lg-fade' });
+        // A custom transition does not follow the finger: the forced lg-slide
+        // geometry must be gone by the hand-back too, or the slides animate
+        // between the two modes.
+        openAndLoad({ mode: 'lg-custom' });
         const item = currentSlide();
         Object.defineProperty(item, 'offsetWidth', {
             value: 400,
@@ -526,5 +562,23 @@ describe('performance and cleanup', () => {
         expect(document.querySelector('.lg-outer')).not.toHaveClass(
             'lg-dragging',
         );
+    });
+});
+
+describe('removed transition modes', () => {
+    it('renders a mode removed in 3.1 as lg-slide and warns once', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        openAndLoad({ mode: 'lg-tube' });
+        const outer = document.querySelector('.lg-outer')!;
+        expect(outer).toHaveClass('lg-slide');
+        expect(outer).not.toHaveClass('lg-tube');
+        const removed = warn.mock.calls.filter((call) =>
+            String(call[0]).includes('"lg-tube"'),
+        );
+        expect(removed).toHaveLength(1);
+        expect(String(removed[0]![0])).toContain(
+            'https://www.lightgalleryjs.com/docs/migration/#transition-modes',
+        );
+        warn.mockRestore();
     });
 });

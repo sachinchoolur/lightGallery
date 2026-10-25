@@ -21,6 +21,7 @@ import {
     watch,
 } from 'vue';
 import {
+    getDragMode,
     takeLicenseNotice,
     clampIndex,
     createEmitter,
@@ -622,8 +623,7 @@ const outerClasses = computed(() => [
             barsHidden.value ||
             (phase.value === 'closing' && !zoomClosing.value),
         'lg-closing': zoomClosing.value,
-        'lg-close-to-center':
-            zoomClosing.value && !!originAnim.value?.toCenter,
+        'lg-close-to-center': zoomClosing.value && !!originAnim.value?.toCenter,
         'lg-no-trans': timeline.value.noTrans,
         'lg-slide': touchSlideMode.value && settings.value.mode !== 'lg-slide',
         ...pluginOuterClasses.value,
@@ -672,7 +672,7 @@ function getOriginTrigger(slideIndex: number): HTMLElement | null {
         return null;
     }
     const element = registry.registrations.value[slideIndex]?.element;
-    return element ? (element.querySelector('img') ?? element) : null;
+    return element ? element.querySelector('img') ?? element : null;
 }
 
 function getOriginRect(slideIndex: number): RectLike | null {
@@ -1189,11 +1189,11 @@ function commitTouchNavigation(
     direction: SlideDirection,
 ): void {
     fromTouch = true;
-    // Drags animate as slide whatever the mode (2.x adds lg-slide for the
-    // release animation); the gesture layer restores it via
-    // settleTouchNavigation once its spring settles — a fixed timer here
-    // could revert mid-flight.
-    if (settings.value.mode !== 'lg-slide') {
+    // A mode that does not follow the finger animates as slide (2.x adds
+    // lg-slide for the release animation); the gesture layer restores it
+    // via settleTouchNavigation once its spring settles — a fixed timer
+    // here could revert mid-flight.
+    if (getDragMode(settings.value.mode) !== settings.value.mode) {
         touchSlideMode.value = true;
     }
     navigate(target, direction);
@@ -1516,42 +1516,44 @@ onBeforeUnmount(() => {
                         :wrappers="stageWrappers"
                         :origin-anim="originAnim"
                     >
-                    <div
-                        ref="innerEl"
-                        class="lg-inner"
-                        :style="{
-                            transitionTimingFunction: settings.easing,
-                            transitionDuration: `${settings.speed}ms`,
-                            // Per-property durations: the transform runs
-                            // for the full speed while the crossfade stays
-                            // short (see the mode transitions).
-                            '--lg-speed': `${settings.speed}ms`,
-                            touchAction: 'none',
-                        }"
-                    >
-                        <!-- 2.x `$inner.empty()`: the persistent shell
+                        <div
+                            ref="innerEl"
+                            class="lg-inner"
+                            :style="{
+                                transitionTimingFunction: settings.easing,
+                                transitionDuration: `${settings.speed}ms`,
+                                // Per-property durations: the transform runs
+                                // for the full speed while the crossfade stays
+                                // short (see the mode transitions).
+                                '--lg-speed': `${settings.speed}ms`,
+                                touchAction: 'none',
+                            }"
+                        >
+                            <!-- 2.x `$inner.empty()`: the persistent shell
                              keeps .lg-inner, but the items (and their
                              lg-current) unmount once the close settles —
                              stale items would flash into the next
                              entrance. Mid-close they survive for the
                              exit flight. -->
-                        <template v-if="phase !== 'closed'">
-                            <LgSlide
-                                v-for="idx of slideIndexes"
-                                :key="idx"
-                                :index="idx"
-                                :item="items[idx]"
-                                :is-shown="timeline.shownIndex === idx"
-                                :position="timeline.positions[idx]"
-                                :in-progress="timeline.progressIndex === idx"
-                                :origin-anim="
-                                    originAnim?.index === idx
-                                        ? originAnim
-                                        : null
-                                "
-                            />
-                        </template>
-                    </div>
+                            <template v-if="phase !== 'closed'">
+                                <LgSlide
+                                    v-for="idx of slideIndexes"
+                                    :key="idx"
+                                    :index="idx"
+                                    :item="items[idx]"
+                                    :is-shown="timeline.shownIndex === idx"
+                                    :position="timeline.positions[idx]"
+                                    :in-progress="
+                                        timeline.progressIndex === idx
+                                    "
+                                    :origin-anim="
+                                        originAnim?.index === idx
+                                            ? originAnim
+                                            : null
+                                    "
+                                />
+                            </template>
+                        </div>
                     </LgStageWrappers>
                     <template v-if="settings.controls">
                         <button
@@ -1601,7 +1603,10 @@ onBeforeUnmount(() => {
                         :aria-label="settings.strings.toggleMaximize"
                         @click="maximized = !maximized"
                     >
-                        <LgCi :names="['maximize', 'minimize']" :defaults="iconDefaults" />
+                        <LgCi
+                            :names="['maximize', 'minimize']"
+                            :defaults="iconDefaults"
+                        />
                     </button>
                     <button
                         v-if="settings.closable && settings.showCloseIcon"

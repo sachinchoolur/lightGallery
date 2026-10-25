@@ -1,10 +1,47 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
     coreSettingsDefaults,
+    REMOVED_GALLERY_MODES,
+    resolveGalleryMode,
     resolveSettings,
     type UserSettings,
 } from './settings';
+
+describe('resolveGalleryMode', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('maps a mode removed in 3.1 to lg-slide and warns once per name', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect(REMOVED_GALLERY_MODES).toHaveLength(22);
+        expect(resolveGalleryMode('lg-tube')).toBe('lg-slide');
+        expect(resolveGalleryMode('lg-tube')).toBe('lg-slide');
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0]![0]).toContain('"lg-tube"');
+        expect(warn.mock.calls[0]![0]).toMatch(
+            /See https:\/\/www\.lightgalleryjs\.com\/docs\/migration\/#transition-modes$/,
+        );
+        expect(resolveGalleryMode('lg-rotate')).toBe('lg-slide');
+        expect(warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes a kept mode and a custom transition through untouched', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect(resolveGalleryMode('lg-zoom-in')).toBe('lg-zoom-in');
+        expect(resolveGalleryMode('lg-my-transition')).toBe('lg-my-transition');
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('is applied by resolveSettings', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const resolved = resolveSettings({
+            mode: 'lg-lollipop' as unknown as 'lg-slide',
+        });
+        expect(resolved.mode).toBe('lg-slide');
+    });
+});
 
 describe('resolveSettings', () => {
     it('returns defaults for empty input', () => {
@@ -28,9 +65,7 @@ describe('resolveSettings', () => {
         expect(user).toEqual(userSnapshot);
         expect(resolved).not.toBe(user);
         expect(coreSettingsDefaults.speed).toBe(400);
-        expect(coreSettingsDefaults.strings.closeGallery).toBe(
-            'Close gallery',
-        );
+        expect(coreSettingsDefaults.strings.closeGallery).toBe('Close gallery');
     });
 
     it('merges strings per-key', () => {

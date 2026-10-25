@@ -3,16 +3,19 @@ import {
     awaitDecode,
     formatSlideAnnouncement,
     getCenterCloseTransform,
+    getDragCommitDistance,
+    getDragFrame,
+    getDragMode,
     getEdgeFrictionedDelta,
     getFacadePoster,
     getYouTubePosterUrl,
-    getHorizontalDragTransforms,
     getSwipeAxis,
     getSwipeReleaseVerdict,
     getVerticalDragEffects,
     getWindowedVelocity,
     onTransitionSettle,
     pushVelocitySample,
+    resolveGalleryMode,
     resolveSwipeTarget,
     shouldCloseOnVerticalDrag,
     type VelocitySample,
@@ -221,6 +224,9 @@ export class LightGallery {
         if (!this.settings.closable) {
             this.settings.swipeToClose = false;
         }
+        // A 2.x decorative mode removed in 3.1 renders as lg-slide (with
+        // one warning); a custom transition keeps its own class.
+        this.settings.mode = resolveGalleryMode(this.settings.mode);
 
         // And reset it on close to get the correct value next time
         // A dynamic gallery flies too, from the element passed to
@@ -2024,23 +2030,17 @@ export class LightGallery {
             // reset opacity and transition duration
             this.outer.addClass('lg-dragging');
 
-            // move current slide and its neighbors, keeping the gutter;
-            // past the gallery ends the drag rubber-bands instead of
-            // tracking 1:1
-            const transforms = getHorizontalDragTransforms(
+            // move current slide and its neighbors in the mode's own
+            // geometry (lg-slide for modes that do not follow the
+            // finger); past the gallery ends the drag rubber-bands
+            // instead of tracking 1:1
+            this.applyDragFrame(
+                $currentSlide,
+                this.outer.find('.lg-prev-slide').first(),
+                this.outer.find('.lg-next-slide').first(),
                 this.getEdgeDragDelta(distanceX),
                 $currentSlide.get().offsetWidth,
-                this.getDirection(),
             );
-            $currentSlide.css('transform', transforms.current);
-            this.outer
-                .find('.lg-prev-slide')
-                .first()
-                .css('transform', transforms.prev);
-            this.outer
-                .find('.lg-next-slide')
-                .first()
-                .css('transform', transforms.next);
         } else if (this.swipeDirection === 'vertical') {
             if (this.settings.swipeToClose) {
                 e?.preventDefault();
@@ -2107,14 +2107,7 @@ export class LightGallery {
         this.cancelSlideSpring = runSprings(
             [{ from: deltaX, velocity: velocityX, target: 0 }],
             ([x]) => {
-                const transforms = getHorizontalDragTransforms(
-                    x!,
-                    width,
-                    this.getDirection(),
-                );
-                $currentSlide.css('transform', transforms.current);
-                $prev.css('transform', transforms.prev);
-                $next.css('transform', transforms.next);
+                this.applyDragFrame($currentSlide, $prev, $next, x!, width);
             },
             () => {
                 this.cancelSlideSpring = undefined;
@@ -2122,6 +2115,36 @@ export class LightGallery {
             },
         );
         return true;
+    }
+
+    /**
+     * Write one gesture frame to the current slide and its neighbors:
+     * transform and opacity in the mode's drag geometry (see
+     * `getDragFrame`). Inline opacity is what keeps a crossfade mode's
+     * hidden neighbor hidden while lg-dragging has the transitions off.
+     */
+    private applyDragFrame(
+        $current: lgQuery,
+        $prev: lgQuery,
+        $next: lgQuery,
+        deltaX: number,
+        width: number,
+    ): void {
+        const frame = getDragFrame(
+            getDragMode(this.settings.mode),
+            deltaX,
+            width,
+            this.getDirection(),
+        );
+        $current
+            .css('transform', frame.current.transform)
+            .css('opacity', frame.current.opacity);
+        $prev
+            .css('transform', frame.prev.transform)
+            .css('opacity', frame.prev.opacity);
+        $next
+            .css('transform', frame.next.transform)
+            .css('opacity', frame.next.opacity);
     }
 
     /**
@@ -2155,24 +2178,18 @@ export class LightGallery {
             return this.springSlidesBack(deltaX, velocityX);
         }
 
-        // The x at which the arriving neighbor sits exactly at 0 in the
-        // drag geometry (gutter included): width + x + (0.15w - 0.1|x|).
+        // The x at which the arriving neighbor sits exactly centred in
+        // the mode's drag geometry (one width, plus the gutter for
+        // lg-slide).
         const target =
             (verdict === 'next' ? -1 : 1) *
             (this.getDirection() === 'rtl' ? -1 : 1) *
-            ((width * 115) / 110);
+            getDragCommitDistance(this.settings.mode, width);
         this.stopSlideSpring();
         this.cancelSlideSpring = runSprings(
             [{ from: deltaX, velocity: velocityX, target }],
             ([x]) => {
-                const transforms = getHorizontalDragTransforms(
-                    x!,
-                    width,
-                    this.getDirection(),
-                );
-                $current.css('transform', transforms.current);
-                $prev.css('transform', transforms.prev);
-                $next.css('transform', transforms.next);
+                this.applyDragFrame($current, $prev, $next, x!, width);
             },
             () => {
                 this.cancelSlideSpring = undefined;
@@ -2195,12 +2212,13 @@ export class LightGallery {
      */
     private endDragVisuals(): void {
         this.outer.find('.lg-item').removeAttr('style');
-        // The gesture forced lg-slide geometry onto whatever mode is
-        // configured; drop it inside the same suppressed frame. Restoring
-        // the mode after the hand-back animates every slide from the
-        // slide-mode resting place to the configured one, which is the
-        // outgoing slide gliding back to the centre as it fades.
-        if (this.settings.mode !== 'lg-slide') {
+        // A mode that does not follow the finger had lg-slide geometry
+        // forced onto it for the gesture; drop it inside the same
+        // suppressed frame. Restoring the mode after the hand-back
+        // animates every slide from the slide-mode resting place to the
+        // configured one, which is the outgoing slide gliding back to
+        // the centre as it fades.
+        if (getDragMode(this.settings.mode) !== this.settings.mode) {
             this.outer.removeClass('lg-slide');
         }
         // Flush the snap before transitions come back.
@@ -2248,8 +2266,10 @@ export class LightGallery {
             Date.now(),
         );
 
-        // keep slide animation for any mode while dragg/swipe
-        if (this.settings.mode !== 'lg-slide') {
+        // A mode that does not follow the finger releases as lg-slide
+        // (drag-aware modes spring in their own geometry, see
+        // getDragFrame).
+        if (getDragMode(this.settings.mode) !== this.settings.mode) {
             this.outer.addClass('lg-slide');
         }
 
@@ -2342,11 +2362,11 @@ export class LightGallery {
             this.swipeDirection = undefined;
         });
 
-        // remove slide class once drag/swipe is completed if mode is not slide
+        // remove the forced slide class once drag/swipe is completed
         setTimeout(() => {
             if (
                 !this.outer.hasClass('lg-dragging') &&
-                this.settings.mode !== 'lg-slide'
+                getDragMode(this.settings.mode) !== this.settings.mode
             ) {
                 this.outer.removeClass('lg-slide');
             }

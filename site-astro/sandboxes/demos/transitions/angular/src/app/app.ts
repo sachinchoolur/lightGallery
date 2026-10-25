@@ -11,8 +11,7 @@ import { photos } from '../photos';
     imports: [LgGalleryComponent, LgGalleryItemDirective],
     template: `
         <h1>lightGallery transitions</h1>
-        <!-- Try 'lg-zoom-in', 'lg-slide-vertical', 'lg-rotate' or
-             'lg-tube'. -->
+        <!-- Try 'lg-zoom-in', 'lg-soft-zoom' or 'lg-slide-skew'. -->
         <lg-gallery mode="lg-fade">
             <div class="gallery">
                 @for (photo of photos; track photo.src) {

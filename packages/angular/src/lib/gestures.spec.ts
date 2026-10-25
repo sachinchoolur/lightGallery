@@ -205,10 +205,11 @@ describe('LgGesturesDirective', () => {
         // still none. Handing back first animates the snap, and the
         // outgoing slide is seen drifting toward the centre while its
         // fade is still running.
-        // A non-slide mode: the forced lg-slide geometry must be gone by
-        // the hand-back too, or the slides animate between the two modes.
+        // A custom transition does not follow the finger: the forced lg-slide
+        // geometry must be gone by the hand-back too, or the slides animate
+        // between the two modes.
         const fixture = TestBed.createComponent(GestureHost);
-        fixture.componentInstance.mode.set('lg-fade');
+        fixture.componentInstance.mode.set('lg-custom' as GalleryMode);
         await openAndLoad(fixture);
         const item = currentSlide();
         Object.defineProperty(item, 'offsetWidth', {
@@ -353,10 +354,11 @@ describe('LgGesturesDirective', () => {
     });
 
     it('springs the slide change and restores the forced slide mode at settle', async () => {
-        // A non-slide mode: the commit must force lg-slide for the flight
-        // and hand it back only when the spring settles (not on a timer).
+        // A custom transition does not follow the finger: the commit must force
+        // lg-slide for the flight and hand it back only when the spring
+        // settles (not on a timer).
         const fixture = TestBed.createComponent(GestureHost);
-        fixture.componentInstance.mode.set('lg-fade');
+        fixture.componentInstance.mode.set('lg-custom' as GalleryMode);
         await openAndLoad(fixture);
 
         const item = currentSlide();
@@ -375,7 +377,7 @@ describe('LgGesturesDirective', () => {
         const outer = query('.lg-outer')!;
         // Navigation commits immediately...
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
-        expect(outer.classList.contains('lg-fade')).toBe(true);
+        expect(outer.classList.contains('lg-custom')).toBe(true);
         expect(outer.classList.contains('lg-slide')).toBe(true);
         // ...while the spring still owns the visuals: the outgoing slide
         // keeps its inline transform, transitions are opted out inline.
@@ -387,6 +389,61 @@ describe('LgGesturesDirective', () => {
         expect(item.style.transform).toBe('');
         expect(item.style.transitionProperty).toBe('');
         expect(outer.classList.contains('lg-slide')).toBe(false);
+    });
+
+    it('scrubs a crossfade mode under the finger and springs it home in its own geometry', async () => {
+        // lg-fade follows the finger: opacity moves between the current
+        // slide and the one the drag reveals, lg-slide is never forced,
+        // and the release spring lands on the mode's own resting state.
+        const fixture = TestBed.createComponent(GestureHost);
+        fixture.componentInstance.mode.set('lg-fade');
+        await openAndLoad(fixture);
+        const item = currentSlide();
+        Object.defineProperty(item, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        await flush(fixture);
+        const next = query('.lg-item.lg-next-slide')!;
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        expect(item.style.opacity).toBe('0.8');
+        expect(item.style.transform).toBe('translate3d(-3.5%, 0%, 0)');
+        expect(next.style.opacity).toBe('0.2');
+        expect(next.style.transform).toBe('translate3d(14%, 0%, 0)');
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-slide')).toBe(false);
+
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointerup', { x: 120, y: 100 });
+        await flush(fixture);
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
+        expect(outer.classList.contains('lg-slide')).toBe(false);
+        expect(item.style.transitionProperty).toBe('none');
+
+        await advance(fixture, 2000);
+        expect(item.style.opacity).toBe('');
+        expect(next.style.opacity).toBe('');
+        expect(item.style.transform).toBe('');
+        expect(outer.classList.contains('lg-slide')).toBe(false);
+    });
+
+    it('renders a mode removed in 3.1 as lg-slide and warns once', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const fixture = TestBed.createComponent(GestureHost);
+        fixture.componentInstance.mode.set('lg-tube' as GalleryMode);
+        await openAndLoad(fixture);
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-slide')).toBe(true);
+        expect(outer.classList.contains('lg-tube')).toBe(false);
+        const removed = warn.mock.calls.filter((call) =>
+            String(call[0]).includes('"lg-tube"'),
+        );
+        expect(removed).toHaveLength(1);
+        expect(String(removed[0]![0])).toContain(
+            '/docs/migration/#transition-modes',
+        );
+        warn.mockRestore();
     });
 
     it('navigates on mousewheel, throttled to one slide per second', async () => {

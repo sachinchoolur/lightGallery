@@ -34,6 +34,7 @@ import {
     type Type,
 } from '@angular/core';
 import {
+    getDragMode,
     takeLicenseNotice,
     clampIndex,
     fitImageSize,
@@ -1458,11 +1459,12 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         direction: SlideDirection,
     ): void {
         this.fromTouch = true;
-        // Drags animate as slide whatever the mode (2.x adds lg-slide for
-        // the release animation); the gesture directive restores it via
-        // settleTouchNavigation once its spring settles — a fixed timer
-        // here could revert mid-flight.
-        if (this.settings().mode !== 'lg-slide') {
+        // A mode that does not follow the finger animates as slide (2.x
+        // adds lg-slide for the release animation); the gesture directive
+        // restores it via settleTouchNavigation once its spring settles —
+        // a fixed timer here could revert mid-flight.
+        const mode = this.settings().mode;
+        if (getDragMode(mode) !== mode) {
             this.touchSlideMode.set(true);
         }
         this.navigate(target, direction);

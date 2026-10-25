@@ -762,7 +762,9 @@ describe('drag hand-back ordering', () => {
     };
 
     it('drops the styles and the forced mode before handing back', () => {
-        expect(record('lg-fade')).toEqual([
+        // A custom transition does not follow the finger, so the gesture
+        // ran as lg-slide.
+        expect(record('lg-custom')).toEqual([
             'clear-inline-styles',
             'remove:lg-slide',
             'flush',
@@ -776,6 +778,130 @@ describe('drag hand-back ordering', () => {
             'flush',
             'remove:lg-dragging',
         ]);
+    });
+
+    it('leaves the mode class alone when the mode follows the finger', () => {
+        expect(record('lg-fade')).toEqual([
+            'clear-inline-styles',
+            'flush',
+            'remove:lg-dragging',
+        ]);
+    });
+});
+
+describe('removed transition modes', () => {
+    // The 2.x decorative modes went in 3.1: a gallery still configured
+    // with one renders as lg-slide and says so once, pointing at the
+    // migration page.
+    beforeEach(() => {
+        jest.useFakeTimers();
+    });
+    afterEach(() => {
+        jest.runOnlyPendingTimers();
+        jest.useRealTimers();
+        document.body.innerHTML = '';
+    });
+
+    it('falls back to lg-slide with one warning', () => {
+        const warn = jest
+            .spyOn(console, 'warn')
+            .mockImplementation(() => undefined);
+        document.body.innerHTML = `<div id="lightGallery">
+                <a href="a.png"><img src="a-t.png" /></a>
+            </div>`;
+        const lg = lightGallery(
+            document.getElementById('lightGallery') as HTMLElement,
+            {
+                zoomFromOrigin: false,
+                mode: 'lg-tube' as unknown as 'lg-slide',
+            },
+        );
+        expect(lg.settings.mode).toBe('lg-slide');
+        lg.openGallery(0);
+        jest.advanceTimersByTime(500);
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-slide');
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('"lg-tube"');
+        expect(warn.mock.calls[0][0]).toContain(
+            'https://www.lightgalleryjs.com/docs/migration/#transition-modes',
+        );
+        warn.mockRestore();
+    });
+});
+
+describe('horizontal drag in a crossfade mode', () => {
+    // lg-fade follows the finger in its own geometry: the drag scrubs
+    // opacity between the current slide and the one it reveals, and the
+    // release springs the same geometry home. lg-slide is never forced,
+    // that is for the modes that do not follow the finger.
+    const fireTouch = (target: Element, type: string, pageX: number) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        const touch = { pageX, pageY: 100 };
+        Object.defineProperty(event, 'touches', {
+            value: type === 'touchend' ? [] : [touch],
+        });
+        Object.defineProperty(event, 'changedTouches', { value: [touch] });
+        target.dispatchEvent(event);
+    };
+    const open = (settings: Record<string, unknown>) => {
+        document.body.innerHTML = `<div id="lightGallery">
+                <a href="a.png"><img src="a-t.png" /></a>
+                <a href="b.png"><img src="b-t.png" /></a>
+                <a href="c.png"><img src="c-t.png" /></a>
+            </div>`;
+        const lg = lightGallery(
+            document.getElementById('lightGallery') as HTMLElement,
+            { zoomFromOrigin: false, ...settings },
+        );
+        lg.openGallery(0);
+        jest.advanceTimersByTime(500);
+        const slide = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        // jsdom measures 0; drag progress is a fraction of the width.
+        Object.defineProperty(slide, 'offsetWidth', {
+            value: 500,
+            configurable: true,
+        });
+        return { lg, slide };
+    };
+    beforeEach(() => {
+        jest.useFakeTimers();
+    });
+    afterEach(() => {
+        jest.runOnlyPendingTimers();
+        jest.useRealTimers();
+        document.body.innerHTML = '';
+    });
+
+    it('scrubs the crossfade under the finger and springs it home', () => {
+        const { lg, slide } = open({ mode: 'lg-fade' });
+        const outer = document.querySelector('.lg-outer')!;
+        fireTouch(slide, 'touchstart', 200);
+        fireTouch(slide, 'touchmove', 150);
+        const next = document.querySelector<HTMLElement>(
+            '.lg-item.lg-next-slide',
+        )!;
+        expect(slide.style.opacity).toBe('0.8');
+        expect(slide.style.transform).toBe('translate3d(-3.5%, 0%, 0)');
+        expect(next.style.opacity).toBe('0.2');
+        expect(next.style.transform).toBe('translate3d(14%, 0%, 0)');
+        expect(outer).toHaveClass('lg-dragging');
+        expect(outer).not.toHaveClass('lg-slide');
+
+        fireTouch(slide, 'touchmove', 0);
+        fireTouch(slide, 'touchend', 0);
+        jest.advanceTimersByTime(50);
+        // Navigated, and still in the mode's own geometry.
+        expect(lg.index).toBe(1);
+        expect(outer).not.toHaveClass('lg-slide');
+
+        jest.advanceTimersByTime(2000);
+        expect(slide.style.opacity).toBe('');
+        expect(slide.style.transform).toBe('');
+        expect(next.style.opacity).toBe('');
+        expect(outer).not.toHaveClass('lg-dragging');
+        expect(outer).not.toHaveClass('lg-slide');
     });
 });
 

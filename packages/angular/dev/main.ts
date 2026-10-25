@@ -28,6 +28,7 @@ import { LgJustifiedGridComponent } from '@lightgallery/angular/plugins/justifie
 import { withVideo } from '@lightgallery/angular/plugins/video';
 import { withZoom } from '@lightgallery/angular/plugins/zoom';
 import { withOriginCrop } from '@lightgallery/angular/plugins/originCrop';
+import type { GalleryMode } from '@lightgallery/headless';
 
 // CSS stays a consumer import — never bundled by the package.
 import 'lightgallery/css/lightgallery.css';
@@ -43,6 +44,19 @@ import 'lightgallery/css/lg-share.css';
 import 'lightgallery/css/lg-rotate.css';
 import 'lightgallery/css/lg-comments.css';
 import 'lightgallery/css/lg-justified.css';
+
+/** Every transition mode, behind the picker of the transitions scenario. */
+const TRANSITION_MODES: GalleryMode[] = [
+    'lg-slide',
+    'lg-fade',
+    'lg-zoom-in',
+    'lg-zoom-in-big',
+    'lg-zoom-out',
+    'lg-zoom-out-big',
+    'lg-soft-zoom',
+    'lg-scale-up',
+    'lg-slide-skew',
+];
 
 const picsum = (id: number, w: number, h: number): string =>
     `https://picsum.photos/id/${id}/${w}/${h}`;
@@ -195,6 +209,11 @@ const SCENARIOS = [
         note: 'actualSize + infiniteZoom + icons — pinch, double-tap, drag.',
     },
     {
+        id: 'transitions',
+        title: 'Transitions',
+        note: 'Every mode behind a picker; all of them follow the finger on swipe and drag.',
+    },
+    {
         id: 'video',
         title: 'Video',
         note: 'YouTube / Vimeo / Wistia facades + HTML5 mp4; autoplayFirstVideo off.',
@@ -301,6 +320,29 @@ const readHash = (): ScenarioId => {
         </lg-gallery>
         } @case ('zoom') {
         <lg-gallery [features]="zoomFeatures">
+            <div class="demo-grid">
+                @for (item of items; track item.src) {
+                <a [href]="item.src" [lgGalleryItem]="item">
+                    <img [src]="item.thumb" [alt]="item.alt" />
+                </a>
+                }
+            </div>
+        </lg-gallery>
+        } @case ('transitions') {
+        <div class="demo-controls">
+            <label>
+                mode
+                <select
+                    [value]="transitionMode()"
+                    (change)="setTransitionMode($event)"
+                >
+                    @for (mode of transitionModes; track mode) {
+                    <option [value]="mode">{{ mode }}</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <lg-gallery [mode]="transitionMode()" [features]="imagesFeatures">
             <div class="demo-grid">
                 @for (item of items; track item.src) {
                 <a [href]="item.src" [lgGalleryItem]="item">
@@ -545,6 +587,15 @@ class DemoRoot {
     ]);
 
     readonly lastEvent = signal('');
+
+    readonly transitionModes = TRANSITION_MODES;
+    readonly transitionMode = signal<GalleryMode>(TRANSITION_MODES[0]!);
+
+    setTransitionMode(event: Event): void {
+        this.transitionMode.set(
+            (event.target as HTMLSelectElement).value as GalleryMode,
+        );
+    }
 
     readonly dynOpen = signal(false);
     readonly dynIndex = signal(0);

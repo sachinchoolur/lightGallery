@@ -6,6 +6,7 @@ import {
     type GalleryItem,
     type LightGalleryRefHandle,
 } from '@lightgallery/react';
+import type { GalleryMode } from '@lightgallery/headless';
 
 import Autoplay from '@lightgallery/react/plugins/autoplay';
 import { JustifiedGrid } from '@lightgallery/react/plugins/justified';
@@ -49,6 +50,19 @@ const kitchenSinkPlugins = [
     Share,
     Rotate,
     Comment,
+];
+
+/** Every transition mode, behind the picker of the transitions scenario. */
+const TRANSITION_MODES: GalleryMode[] = [
+    'lg-slide',
+    'lg-fade',
+    'lg-zoom-in',
+    'lg-zoom-in-big',
+    'lg-zoom-out',
+    'lg-zoom-out-big',
+    'lg-soft-zoom',
+    'lg-scale-up',
+    'lg-slide-skew',
 ];
 
 const picsum = (id: number, w: number, h: number) =>
@@ -245,6 +259,35 @@ function ZoomScenario() {
         >
             <Grid slides={items} />
         </LightGallery>
+    );
+}
+
+function TransitionsScenario() {
+    const [mode, setMode] = useState<GalleryMode>(TRANSITION_MODES[0]!);
+    return (
+        <>
+            <div className="demo-controls">
+                <label>
+                    mode{' '}
+                    <select
+                        value={mode}
+                        onChange={(event) =>
+                            setMode(event.target.value as GalleryMode)
+                        }
+                    >
+                        {TRANSITION_MODES.map((entry) => (
+                            <option key={entry} value={entry}>
+                                {entry}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            </div>
+            {/* key remounts the gallery so the picked mode applies from scratch */}
+            <LightGallery key={mode} mode={mode} plugins={[Thumbnail, Zoom]}>
+                <Grid slides={items} />
+            </LightGallery>
+        </>
     );
 }
 
@@ -479,6 +522,12 @@ const SCENARIOS: {
         title: 'Zoom',
         note: 'actualSize + infiniteZoom + icons — pinch, double-tap, drag.',
         Component: ZoomScenario,
+    },
+    {
+        id: 'transitions',
+        title: 'Transitions',
+        note: 'Every mode behind a picker; all of them follow the finger on swipe and drag.',
+        Component: TransitionsScenario,
     },
     {
         id: 'video',

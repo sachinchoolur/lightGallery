@@ -68,7 +68,7 @@ The framework-free core they share is available on its own as
     and close back to it.
 -   Animated thumbnails you can
     [scrub through](https://www.lightgalleryjs.com/docs/thumbnail-scrubbing/).
--   20+ smooth CSS3 transitions, or bring your own.
+-   Slide, fade and zoom transitions that follow your finger, or bring your own.
 -   Keyboard navigation and full screen support.
 -   Fits small screens: extra toolbar buttons tuck into a "More" menu.
 -   [Accessible](https://www.lightgalleryjs.com/docs/accessibility/): works

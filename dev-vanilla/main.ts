@@ -11,6 +11,7 @@ import Autoplay from '../src/plugins/autoplay/lg-autoplay';
 import Fullscreen from '../src/plugins/fullscreen/lg-fullscreen';
 import Pager from '../src/plugins/pager/lg-pager';
 import OriginCrop from '../src/plugins/originCrop/lg-origin-crop';
+import type { GalleryMode } from '@lightgallery/headless';
 
 // Styles compile from the scss sources so plugin CSS edits hot-reload
 // too. The bundle covers fonts/theme/plugins/core; transitions ship
@@ -201,6 +202,19 @@ const inlineScenario = (settings: Parameters<typeof lightGallery>[1]) => {
     };
 };
 
+/** Every transition mode, behind the picker of the transitions scenario. */
+const TRANSITION_MODES: GalleryMode[] = [
+    'lg-slide',
+    'lg-fade',
+    'lg-zoom-in',
+    'lg-zoom-in-big',
+    'lg-zoom-out',
+    'lg-zoom-out-big',
+    'lg-soft-zoom',
+    'lg-scale-up',
+    'lg-slide-skew',
+];
+
 const dynamicHost = () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
@@ -254,6 +268,42 @@ const SCENARIOS: Scenario[] = [
             actualSize: true,
             infiniteZoom: true,
         }),
+    },
+    {
+        id: 'transitions',
+        title: 'Transitions',
+        note: 'Every mode behind a picker; all of them follow the finger on swipe and drag.',
+        mount: (host) => {
+            const controls = document.createElement('div');
+            controls.className = 'demo-controls';
+            const select = document.createElement('select');
+            TRANSITION_MODES.forEach((mode) => {
+                const option = document.createElement('option');
+                option.value = mode;
+                option.textContent = mode;
+                select.appendChild(option);
+            });
+            controls.append('mode ', select);
+            const grid = document.createElement('div');
+            grid.className = 'demo-grid';
+            host.append(controls, grid);
+            let instance: LightGallery | undefined;
+            const mountMode = (mode: GalleryMode) => {
+                instance?.destroy();
+                grid.innerHTML = SOURCES.map(imageAnchor).join('');
+                instance = lightGallery(grid, {
+                    selector: 'a',
+                    plugins: [Thumbnail, Zoom],
+                    mode,
+                });
+                (window as unknown as { lg: unknown }).lg = instance;
+            };
+            select.addEventListener('change', () =>
+                mountMode(select.value as GalleryMode),
+            );
+            mountMode(TRANSITION_MODES[0]!);
+            return () => instance?.destroy();
+        },
     },
     {
         id: 'icons',

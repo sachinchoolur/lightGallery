@@ -4,6 +4,30 @@ All notable changes to lightGallery. The format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Removed
+
+- **Breaking:** the 22 decorative transition modes of 2.x are gone from every
+  package: the skew family except `lg-slide-skew`, `lg-slide-circular`,
+  `lg-slide-circular-vertical`, `lg-slide-vertical`, `lg-slide-vertical-growth`,
+  `lg-lollipop`, `lg-lollipop-rev`, `lg-rotate`, `lg-rotate-rev`, `lg-tube`,
+  `lg-zoom-in-out` and `lg-zoom-out-in`. A gallery still configured with one
+  renders as `lg-slide` and logs one warning; the `mode` type no longer accepts
+  them. Custom transitions are unaffected. `lg-transitions.css` shrinks to the
+  kept modes. See the
+  [migration guide](https://www.lightgalleryjs.com/docs/migration/#transition-modes).
+
+### Added
+
+- Swipe and drag follow the finger in every transition mode, in every package.
+  The gesture scrubs the mode's own transition between the current slide and
+  the one it reveals, and the release spring lands on it. A crossfade completes
+  within half a swipe and its slides drift with the finger.
+  `@lightgallery/headless` exports the geometry (`getDragFrame`, `getDragMode`,
+  `getDragCommitDistance`, `DRAG_AWARE_MODES`) and the removed-mode fallback
+  (`REMOVED_GALLERY_MODES`, `resolveGalleryMode`).
+
 ## 3.0.0 (2026-10-08)
 
 Published under the `latest` tag for every package: `lightgallery`,
