@@ -6,8 +6,10 @@ import {
     type SyntheticEvent,
 } from 'react';
 import {
+    MOTION_SPRINGS,
     getFacadePoster,
     getSlideType,
+    getSpringSettleTime,
     getVideoInfo,
     getVimeoEmbedUrl,
     getWistiaEmbedUrl,
@@ -171,6 +173,23 @@ export function VideoSlide({
               : undefined);
     const hasPoster = !!poster;
     const [activated, setActivated] = useState(!hasPoster);
+    // The facade waits for the player (iframe `load`, html5
+    // `loadedmetadata`, or an error) before the poster goes, so nothing
+    // dark shows between the two; the poster then stays through the
+    // crossfade and unmounts once it is over.
+    const [ready, setReady] = useState(false);
+    const [posterGone, setPosterGone] = useState(!hasPoster);
+    const swapped = activated && (!hasPoster || ready);
+    useEffect(() => {
+        if (!swapped || posterGone) {
+            return;
+        }
+        const timer = window.setTimeout(
+            () => setPosterGone(true),
+            getSpringSettleTime(MOTION_SPRINGS.snap) + 50,
+        );
+        return () => window.clearTimeout(timer);
+    }, [swapped, posterGone]);
     const coreSettings = useGallerySettings();
     // 2.x video-poster dummy (`getVideoPosterMarkup` + dummy content):
     // the first zoom-from-origin slide flies the trigger's already-
@@ -353,6 +372,7 @@ export function VideoSlide({
         .map((value) => parseInt(value, 10));
 
     const onMediaReady = () => {
+        setReady(true);
         if (pendingPlayRef.current) {
             pendingPlayRef.current = false;
             control('play');
@@ -366,6 +386,7 @@ export function VideoSlide({
         frameBorder: 0,
         title,
         onLoad: onMediaReady,
+        onError: onMediaReady,
     } as const;
 
     let player: ReactElement | null = null;
@@ -430,6 +451,7 @@ export function VideoSlide({
                         mediaRef.current = el;
                     }}
                     onLoadedMetadata={onMediaReady}
+                    onError={onMediaReady}
                     onEnded={() => {
                         if (settingsRef.current.gotoNextSlideOnVideoEnd) {
                             actions.nextSlide();
@@ -462,7 +484,9 @@ export function VideoSlide({
             className={cx(
                 'lg-video-cont',
                 providerClass(videoInfo),
-                activated && 'lg-video-loaded',
+                activated && hasPoster && 'lg-has-video',
+                swapped && 'lg-video-loaded',
+                activated && hasPoster && !ready && 'lg-video-loading',
             )}
             style={{
                 width: '100%',
@@ -472,7 +496,7 @@ export function VideoSlide({
             }}
         >
             {player}
-            {!activated && hasPoster && (
+            {!posterGone && hasPoster && (
                 <button
                     type="button"
                     className="lg-video-poster-wrap"

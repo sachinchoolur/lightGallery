@@ -5,6 +5,7 @@ import type {
     GalleryState,
     ImageSize,
     RectLike,
+    OriginPose,
 } from '@lightgallery/headless';
 
 import type { GalleryActions, GestureSeam } from '../context';
@@ -66,8 +67,21 @@ export interface OriginFlightInput {
 export interface OriginFlightOverride {
     /** The slide's transform on the trigger. */
     transform: string;
+    /**
+     * The numbers behind `transform`: with them the flight runs on the
+     * gallery's springs; without them it runs as a CSS transition.
+     */
+    pose?: OriginPose;
     /** Transforms for a `slidesWrapper`'s outer and inner boxes. */
     boxes?: { outer: string; inner: string };
+    /**
+     * The numbers behind `boxes`: each box's shift at the crop, px, which
+     * a spring flight animates with the slide.
+     */
+    boxShifts?: {
+        outer: { x: number; y: number };
+        inner: { x: number; y: number };
+    };
     /** The part of the image the flight's dummy covers (default: whole). */
     region?: FractionRect;
     /** Source of the flight's dummy when the gallery has none. */

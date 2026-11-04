@@ -11,14 +11,18 @@ import {
 import {
     takeLicenseNotice,
     clampIndex,
+    getDragMode,
     createGalleryState,
     galleryReducer,
     isUsableOriginRect,
     resolveSettings,
     type CoreSettings,
+    type ImageSize,
+    type IndicatorTravel,
     type RectLike,
     type SlideDirection,
     type UserSettings,
+    type RotateGesture,
 } from '@lightgallery/headless';
 
 import { createEmitter, type LgEventEmitter } from './events';
@@ -42,9 +46,12 @@ import {
     type GalleryInternal,
     type GestureSeam,
     type ItemRegistration,
+    type NavigateOptions,
+    type PositionListener,
 } from './context';
+import { createCounterRoll, type CounterRollDriver } from './indicatorRunners';
 import { GalleryOutlet } from './GalleryOutlet';
-import { useEventCallback, useShallowStable, useTimeouts } from './hooks';
+import { useEventCallback, useShallowStable } from './hooks';
 import type {
     GalleryItem,
     LightGalleryCallbacks,
@@ -113,14 +120,31 @@ export const LightGallery = forwardRef<
             ? stableUserSettings.isMobile()
             : defaultIsMobile(),
     );
-    // prefers-reduced-motion collapses every animation to 0ms and disables
-    // the zoom-from-origin/bounce effects (a11y; checked once per mount).
-    const [reducedMotion] = useState(
+    // The viewer's reduced-motion preference, followed while mounted:
+    // with `motion: 'auto'` a change re-resolves the settings and the
+    // gallery switches profile in place.
+    const [prefersReducedMotion, setPrefersReducedMotion] = useState(
         () =>
             typeof window !== 'undefined' &&
             typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     );
+    useEffect(() => {
+        if (
+            typeof window === 'undefined' ||
+            typeof window.matchMedia !== 'function'
+        ) {
+            return undefined;
+        }
+        const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+        if (typeof query.addEventListener !== 'function') {
+            return undefined;
+        }
+        const onChange = () => setPrefersReducedMotion(query.matches);
+        setPrefersReducedMotion(query.matches);
+        query.addEventListener('change', onChange);
+        return () => query.removeEventListener('change', onChange);
+    }, []);
     // Settings merge order: core defaults < plugin presets < plugin defaults <
     // user settings (core + per-plugin props, flattened) < mobile overrides.
     // Non-mutating throughout — every input object is left untouched.
@@ -148,6 +172,7 @@ export const LightGallery = forwardRef<
         const resolved = resolveSettings(flatUser as UserSettings, {
             isMobile,
             pluginDefaults,
+            prefersReducedMotion,
         });
         // Resolve direction 'auto' from the page's dir attribute
         // (headless is DOM-free, so 'auto' arrives unresolved — same
@@ -161,18 +186,8 @@ export const LightGallery = forwardRef<
                     ? 'rtl'
                     : 'ltr';
         }
-        if (!reducedMotion) {
-            return resolved;
-        }
-        return {
-            ...resolved,
-            speed: 0,
-            backdropDuration: 0,
-            startAnimationDuration: 0,
-            zoomFromOrigin: false,
-            slideEndAnimation: false,
-        };
-    }, [stableUserSettings, isMobile, plugins, reducedMotion]);
+        return resolved;
+    }, [stableUserSettings, isMobile, plugins, prefersReducedMotion]);
 
     // Uncontrolled `<LightGalleryItem>` registry — mount order defines slide
     // order. Item data is read at registration time; galleries with changing
@@ -334,9 +349,13 @@ export const LightGallery = forwardRef<
         Record<string, boolean>
     >({});
     const componentsToggleRef = useRef<() => void>(() => undefined);
+    const placeholderBoxRef = useRef<
+        (index: number, outer?: HTMLElement | null) => ImageSize | null
+    >(() => null);
     const zoomOriginOpenRef = useRef(false);
     const mediaPositionOverrideRef = useRef<(() => MediaPosition) | null>(null);
     const originFlightOverrideRef = useRef<OriginFlightResolver | null>(null);
+    const rotateGestureRef = useRef<RotateGesture | null>(null);
     const layout = useMemo<PluginLayout>(
         () => ({
             setOuterClass(cls, active) {
@@ -418,15 +437,27 @@ export const LightGallery = forwardRef<
         [],
     );
 
-    // Slide-end bounce (lg-left-end / lg-right-end) — 400ms, 2.x parity.
-    const timers = useTimeouts();
-    const [edgeBounce, setEdgeBounce] = useState<'left' | 'right' | null>(null);
+    // Mutable on purpose (never triggers renders) — see GestureSeam docs.
+    const gestureSeamRef = useRef<GestureSeam | null>(null);
+    if (gestureSeamRef.current === null) {
+        const seam: GestureSeam = {
+            lockOwner: null,
+            claim(owner) {
+                seam.lockOwner = owner;
+            },
+            pointers: [],
+        };
+        gestureSeamRef.current = seam;
+    }
+    const gestureSeam = gestureSeamRef.current;
+
+    // Slide-end bump: a spring impulse on the current slide, run by the
+    // gesture hook (same frame writer as a drag) through the seam.
     const bounce = useCallback(
         (side: 'left' | 'right') => {
-            setEdgeBounce(side);
-            timers.set(() => setEdgeBounce(null), 400);
+            gestureSeam.bumpEdge?.(side === 'right' ? 'next' : 'prev');
         },
-        [timers],
+        [gestureSeam],
     );
 
     // The element a flight is measured from: the trigger's img, else the
@@ -438,34 +469,37 @@ export const LightGallery = forwardRef<
                 return null;
             }
             const element = registrationsRef.current[slideIndex]?.element;
-            return element ? (element.querySelector('img') ?? element) : null;
+            return element ? element.querySelector('img') ?? element : null;
         },
         [],
     );
 
-    const getOriginRect = useCallback((slideIndex: number): RectLike | null => {
-        const explicit = originRectRef.current;
-        if (explicit) {
-            return isUsableOriginRect(explicit) ? explicit : null;
-        }
-        const target = getOriginTrigger(slideIndex);
-        if (!target) {
-            return null;
-        }
-        const rect = target.getBoundingClientRect();
-        // A hidden or collapsed trigger (a collage's overflow items behind a
-        // "+N photos" tile) measures 0×0 at the viewport origin: no flight,
-        // the caller falls back to the centred animation.
-        if (!isUsableOriginRect(rect)) {
-            return null;
-        }
-        return {
-            left: rect.left,
-            top: rect.top,
-            width: rect.width,
-            height: rect.height,
-        };
-    }, [getOriginTrigger]);
+    const getOriginRect = useCallback(
+        (slideIndex: number): RectLike | null => {
+            const explicit = originRectRef.current;
+            if (explicit) {
+                return isUsableOriginRect(explicit) ? explicit : null;
+            }
+            const target = getOriginTrigger(slideIndex);
+            if (!target) {
+                return null;
+            }
+            const rect = target.getBoundingClientRect();
+            // A hidden or collapsed trigger (a collage's overflow items behind a
+            // "+N photos" tile) measures 0×0 at the viewport origin: no flight,
+            // the caller falls back to the centred animation.
+            if (!isUsableOriginRect(rect)) {
+                return null;
+            }
+            return {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+            };
+        },
+        [getOriginTrigger],
+    );
 
     // 2.x getDummyImageContent src: the item's own thumb, else the
     // trigger's rendered img (`$currentItem.find('img').first()`).
@@ -511,9 +545,18 @@ export const LightGallery = forwardRef<
     }, []);
 
     const goTo = useCallback(
-        (slideIndex: number, direction?: SlideDirection) => {
+        (
+            slideIndex: number,
+            direction?: SlideDirection,
+            options?: NavigateOptions,
+        ) => {
             const current = stateRef.current;
-            if (!current.open || current.transitioning) {
+            // A flight's own commit is never refused by its busy lock: the
+            // render that drops `transitioning` may still be batched.
+            if (
+                !current.open ||
+                (current.transitioning && !options?.inFlight)
+            ) {
                 return;
             }
             const target = clampIndex(
@@ -536,9 +579,39 @@ export const LightGallery = forwardRef<
         [],
     );
 
+    /**
+     * A press flies the slides on the position engine when the mode's
+     * geometry is in the table (and speed is not 0): the index commits
+     * at the midpoint, the classes land at rest. A press during a flight
+     * retargets it. Otherwise the class timeline runs as before.
+     */
+    const fly = useCallback(
+        (target: number, direction: SlideDirection) => {
+            const current = stateRef.current;
+            const seam = gestureSeam;
+            if (seam.flying) {
+                seam.retargetFlight?.(target);
+                return;
+            }
+            const mode = settingsRef.current.mode;
+            const canFly =
+                settingsRef.current.speed > 0 &&
+                current.galleryOn &&
+                !current.transitioning &&
+                (mode === 'lg-slide' || getDragMode(mode) === mode) &&
+                !!seam.flyToSlide;
+            if (canFly) {
+                seam.flyToSlide!(target, direction);
+                return;
+            }
+            goTo(target, direction);
+        },
+        [goTo, gestureSeam],
+    );
+
     const nextSlide = useCallback(() => {
         const current = stateRef.current;
-        if (!current.open || current.transitioning) {
+        if (!current.open || current.transitioning || gestureSeam.flying) {
             return;
         }
         const target =
@@ -549,15 +622,15 @@ export const LightGallery = forwardRef<
                 : null;
         if (target !== null) {
             emit('onBeforeNextSlide', { index: target });
-            goTo(target, 'next');
+            fly(target, 'next');
         } else if (settingsRef.current.slideEndAnimation) {
             bounce('right');
         }
-    }, [goTo, bounce, emit]);
+    }, [fly, bounce, emit]);
 
     const prevSlide = useCallback(() => {
         const current = stateRef.current;
-        if (!current.open || current.transitioning) {
+        if (!current.open || current.transitioning || gestureSeam.flying) {
             return;
         }
         const target =
@@ -568,15 +641,23 @@ export const LightGallery = forwardRef<
                 : null;
         if (target !== null) {
             emit('onBeforePrevSlide', { index: target, fromTouch: false });
-            goTo(target, 'prev');
+            fly(target, 'prev');
         } else if (settingsRef.current.slideEndAnimation) {
             bounce('left');
         }
-    }, [goTo, bounce, emit]);
+    }, [fly, bounce, emit]);
 
     const goToSlide = useCallback(
-        (slideIndex: number) => goTo(slideIndex),
-        [goTo],
+        (slideIndex: number) => {
+            const current = stateRef.current;
+            const target = clampIndex(
+                slideIndex,
+                current.slidesCount,
+                current.loop,
+            );
+            fly(target, target > current.currentIndex ? 'next' : 'prev');
+        },
+        [fly],
     );
     const refresh = useCallback(() => {
         // Vanilla API parity only — in React, changing `slides` is the update.
@@ -591,6 +672,7 @@ export const LightGallery = forwardRef<
             prevSlide,
             refresh,
             navigate: goTo,
+            fly,
             dispatch,
         }),
         [
@@ -601,6 +683,7 @@ export const LightGallery = forwardRef<
             prevSlide,
             refresh,
             goTo,
+            fly,
         ],
     );
 
@@ -660,19 +743,21 @@ export const LightGallery = forwardRef<
         [],
     );
 
-    // Mutable on purpose (never triggers renders) — see GestureSeam docs.
-    const gestureSeamRef = useRef<GestureSeam | null>(null);
-    if (gestureSeamRef.current === null) {
-        const seam: GestureSeam = {
-            lockOwner: null,
-            claim(owner) {
-                seam.lockOwner = owner;
-            },
-            pointers: [],
-        };
-        gestureSeamRef.current = seam;
+    // The indicators' feed: the gesture layer publishes the travel, the
+    // thumbnail ring and the pager read it; the counter's column is the
+    // outlet's own.
+    const positionListenersRef = useRef<Set<PositionListener>>(new Set());
+    const travelRef = useRef<IndicatorTravel | null>(null);
+    const counterRollRef = useRef<CounterRollDriver | null>(null);
+    if (!counterRollRef.current) {
+        counterRollRef.current = createCounterRoll();
     }
-    const gestureSeam = gestureSeamRef.current;
+    const subscribePosition = useCallback((listener: PositionListener) => {
+        positionListenersRef.current.add(listener);
+        return () => {
+            positionListenersRef.current.delete(listener);
+        };
+    }, []);
 
     const internal = useMemo<GalleryInternal>(
         () => ({
@@ -683,7 +768,6 @@ export const LightGallery = forwardRef<
             getOriginRect,
             getOriginTrigger,
             getDummySrc,
-            edgeBounce,
             gestureSeam,
             plugins,
             events,
@@ -692,9 +776,15 @@ export const LightGallery = forwardRef<
             registerElements,
             pluginOuterClassNames,
             componentsToggleRef,
+            placeholderBoxRef,
             zoomOriginOpenRef,
             mediaPositionOverrideRef,
             originFlightOverrideRef,
+            rotateGesture: rotateGestureRef,
+            subscribePosition,
+            positionListeners: positionListenersRef.current,
+            travelRef,
+            counterRoll: counterRollRef.current!,
         }),
         [
             items,
@@ -704,7 +794,6 @@ export const LightGallery = forwardRef<
             getOriginRect,
             getOriginTrigger,
             getDummySrc,
-            edgeBounce,
             gestureSeam,
             plugins,
             events,
@@ -712,6 +801,7 @@ export const LightGallery = forwardRef<
             pluginRefs,
             registerElements,
             pluginOuterClassNames,
+            subscribePosition,
         ],
     );
 

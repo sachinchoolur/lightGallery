@@ -8,7 +8,9 @@ import {
     type ReactNode,
 } from 'react';
 import {
+    SPINNER_DELAY_MS,
     awaitDecode,
+    getArrival,
     getPreloadIndexes,
     getSlideType,
     type ImageSize,
@@ -25,7 +27,7 @@ import {
 import type { OriginAnimation } from './GalleryOutlet';
 import { useEventCallback, useIsoLayoutEffect } from './hooks';
 import { IframeSlide } from './IframeSlide';
-import { ImageSlide } from './ImageSlide';
+import { ImageSlide, type SlidePlaceholder } from './ImageSlide';
 import {
     resolvePluginSlideContent,
     usePluginContext,
@@ -102,6 +104,101 @@ export function Slide({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [shouldLoad]);
 
+    const slideType = item ? getSlideType(item) : 'image';
+
+    // Sharpen on load (vanilla `getPlaceholderContent` / `startLoadClock`
+    // / `arrive`): a loading image slide shows its thumbnail, blurred, in
+    // the photo's box; the spinner waits; a photo that took longer than a
+    // frame fades in over the placeholder, which leaves after the fade.
+    const [placeholder, setPlaceholder] = useState<SlidePlaceholder | null>(
+        null,
+    );
+    const [loading, setLoading] = useState(false);
+    const [arriving, setArriving] = useState(false);
+    const slideRef = useRef<HTMLDivElement>(null);
+    const appendedAtRef = useRef(0);
+    const placeholderArmedRef = useRef(false);
+    const arriveTimerRef = useRef<number | undefined>(undefined);
+    // Armed with the content, in a layout effect so the placeholder is in
+    // the slide's first painted frame. A slide opened with an origin flight
+    // flies its dummy instead; without a thumbnail or a size there is
+    // nothing to show (a square thumb stretched into a 3:2 box would pop).
+    useIsoLayoutEffect(() => {
+        if (!shouldLoad || placeholderArmedRef.current) {
+            return;
+        }
+        placeholderArmedRef.current = true;
+        appendedAtRef.current = Date.now();
+        if (originAnim || completed || slideType !== 'image' || !item) {
+            return;
+        }
+        const src = internal.getDummySrc(index);
+        // On a mount commit the outer's ref is not attached yet (a parent's
+        // ref follows its children's layout effects): hand it the outer.
+        const box = src
+            ? internal.placeholderBoxRef.current(
+                  index,
+                  slideRef.current?.closest<HTMLElement>('.lg-outer'),
+              )
+            : null;
+        if (src && box) {
+            setPlaceholder({ src, box });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shouldLoad]);
+    // The spinner shows only once a load has taken a while.
+    useEffect(() => {
+        if (!shouldLoad || completed) {
+            setLoading(false);
+            return;
+        }
+        const timer = window.setTimeout(
+            () => setLoading(true),
+            SPINNER_DELAY_MS,
+        );
+        return () => window.clearTimeout(timer);
+    }, [shouldLoad, completed]);
+    // The box follows the stage, like the dummy image.
+    const hasPlaceholder = placeholder !== null;
+    useEffect(() => {
+        if (!hasPlaceholder) {
+            return;
+        }
+        const onResize = () => {
+            const box = internal.placeholderBoxRef.current(index);
+            if (box) {
+                setPlaceholder((current) => current && { ...current, box });
+            }
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hasPlaceholder]);
+    useEffect(() => () => window.clearTimeout(arriveTimerRef.current), []);
+    // The photo has landed: a cached one (within a frame of the append)
+    // shows at once; a slow one fades in on the snap spring and the
+    // placeholder leaves once the fade is over.
+    const arrive = useEventCallback(() => {
+        if (!placeholder) {
+            return;
+        }
+        const arrival = getArrival(
+            appendedAtRef.current,
+            Date.now(),
+            settings.motion,
+        );
+        if (!arrival.fade) {
+            setPlaceholder(null);
+            return;
+        }
+        setArriving(true);
+        window.clearTimeout(arriveTimerRef.current);
+        arriveTimerRef.current = window.setTimeout(() => {
+            setPlaceholder(null);
+            setArriving(false);
+        }, arrival.durationMs + 50);
+    });
+
     const handleLoad = useEventCallback(
         (event?: { currentTarget?: EventTarget | null }) => {
             if (state.loadedSlides.has(index)) {
@@ -109,12 +206,17 @@ export function Slide({
             }
             const isFirstSlide = !state.galleryOn;
             const complete = () => {
+                arrive();
                 actions.dispatch({ type: 'SLIDE_LOADED', index });
                 internal.emit('onSlideItemLoad', {
                     index,
                     delay: loadDelay(isFirstSlide),
                     isFirstSlide,
                 });
+                if (isCurrent) {
+                    // The photo has its size now: where it rests.
+                    internal.gestureSeam.recordRest?.();
+                }
             };
             const proceed = () => {
                 if (unmountedRef.current) {
@@ -184,6 +286,8 @@ export function Slide({
                 return;
             }
             setError(true);
+            setPlaceholder(null);
+            setArriving(false);
             actions.dispatch({ type: 'SLIDE_ERROR', index });
             internal.emit('onSlideItemLoad', {
                 index,
@@ -218,6 +322,11 @@ export function Slide({
                 // change event, so it never trips this.)
                 transitionProperty: 'none',
             };
+        } else if (originAnim.fling || originAnim.spring) {
+            // The gesture hook writes the flight's transform inline each
+            // frame: render no transform of our own and no transition.
+            style = { transitionProperty: 'none' };
+            originClasses = 'lg-start-end-progress';
         } else {
             style = {
                 transform:
@@ -232,7 +341,6 @@ export function Slide({
         }
     }
 
-    const slideType = item ? getSlideType(item) : 'image';
     const pluginCtx = usePluginContext();
 
     // 2.x first-slide dummy (`getDummyImageContent`): while the
@@ -262,6 +370,9 @@ export function Slide({
         const src = originAnim.dummySrc ?? internal.getDummySrc(index);
         if (src) {
             setDummySrc(src);
+            // The flight's dummy is the thumbnail on screen (2.x): the
+            // placeholder underneath would be the same pixels twice.
+            setPlaceholder(null);
             // A plugin's flight may cover only a region of the image with
             // the dummy (origin crop's pre-cropped thumbnail files).
             const { imageSize, region } = originAnim;
@@ -322,6 +433,7 @@ export function Slide({
                         dummySrc={dummySrc}
                         dummySize={dummySize}
                         dummyOffset={dummyOffset}
+                        placeholder={dummySrc ? null : placeholder}
                         // v2 appends the real image only once the flight
                         // lands (startAnimationDuration + 100): its fetch
                         // and decode must never jank the flight's frames.
@@ -354,6 +466,7 @@ export function Slide({
 
     return (
         <div
+            ref={slideRef}
             className={cx(
                 'lg-item',
                 isShown && 'lg-current',
@@ -363,11 +476,28 @@ export function Slide({
                 shouldLoad && 'lg-loaded',
                 completed && 'lg-complete lg-complete_',
                 dummySrc && 'lg-first-slide',
+                placeholder && !dummySrc && 'lg-has-placeholder',
+                arriving && 'lg-arrive',
+                loading && 'lg-loading',
                 originClasses,
             )}
             style={style}
         >
             {content}
+            {originAnim?.spring && originAnim.imageSize && (
+                // The shadow under a flying photo, sized like the photo's
+                // box; the gesture hook writes its opacity per frame.
+                <span
+                    className="lg-flight-shadow"
+                    aria-hidden="true"
+                    style={{
+                        width: `${originAnim.imageSize.width}px`,
+                        height: `${originAnim.imageSize.height}px`,
+                        marginLeft: `-${originAnim.imageSize.width / 2}px`,
+                        marginTop: `-${originAnim.imageSize.height / 2}px`,
+                    }}
+                />
+            )}
             {error && (
                 <span className="lg-error-msg">
                     {settings.strings.mediaLoadingFailed}

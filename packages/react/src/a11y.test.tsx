@@ -113,7 +113,8 @@ describe('accessibility', () => {
             );
 
             fireEvent.keyDown(document, { key: 'Escape' });
-            tick(500);
+            // The chrome leaves (142 ms), then the close runs.
+            tick(700);
             expect(document.querySelector('.lg-container.lg-show')).toBeNull();
             expect(document.activeElement).toBe(trigger);
         });
@@ -204,7 +205,7 @@ describe('accessibility', () => {
             expect(caption).toHaveAttribute('aria-live', 'polite');
         });
 
-        it('collapses animation durations under prefers-reduced-motion', () => {
+        it('switches to the calm profile under prefers-reduced-motion', () => {
             const matchMedia = vi
                 .spyOn(window, 'matchMedia')
                 .mockImplementation(
@@ -227,11 +228,14 @@ describe('accessibility', () => {
             expect(
                 document.querySelector<HTMLElement>('.lg-inner')!.style
                     .transitionDuration,
-            ).toBe('0ms');
+            ).toBe('150ms');
             expect(
                 document.querySelector<HTMLElement>('.lg-backdrop')!.style
                     .transitionDuration,
-            ).toBe('0ms');
+            ).toBe('200ms');
+            const outer = document.querySelector('.lg-outer')!;
+            expect(outer).toHaveClass('lg-motion-reduced');
+            expect(outer).toHaveClass('lg-fade');
             matchMedia.mockRestore();
         });
     });

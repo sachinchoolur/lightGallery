@@ -90,8 +90,9 @@ export interface LightGalleryCallbacks {
     onAutoplay?: (detail: { index: number }) => void;
     onAutoplayStop?: (detail: { index: number }) => void;
     /** Rotate plugin events (also consumed by other plugins via the bus). */
-    onRotateLeft?: (detail: { rotate: number }) => void;
-    onRotateRight?: (detail: { rotate: number }) => void;
+    /** `gesture` is true when a two-finger twist turned the photo. */
+    onRotateLeft?: (detail: { rotate: number; gesture?: boolean }) => void;
+    onRotateRight?: (detail: { rotate: number; gesture?: boolean }) => void;
     onFlipHorizontal?: (detail: { flipHorizontal: number }) => void;
     onFlipVertical?: (detail: { flipVertical: number }) => void;
 }

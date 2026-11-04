@@ -122,9 +122,10 @@ describe('uncontrolled mode', () => {
         );
 
         fireEvent.keyDown(document, { key: 'Escape' });
-        // No trigger to fly back to: the centre close runs for
-        // startAnimationDuration (400) before the container hides.
-        tick(550);
+        // No trigger to fly back to: the chrome leaves (142 ms), then the
+        // centre close runs for startAnimationDuration (400) before the
+        // container hides.
+        tick(700);
         expect(document.querySelector('.lg-container.lg-show')).toBeNull();
         // Triggers survive the close.
         expect(screen.getByTestId('trigger-a')).toBeInTheDocument();
@@ -165,22 +166,19 @@ describe('uncontrolled mode', () => {
         );
 
         act(() => ref.current!.closeGallery());
-        // No trigger to fly back to: the centre close runs for
-        // startAnimationDuration (400) before the container hides.
-        tick(550);
+        // No trigger to fly back to: the chrome leaves (142 ms), then the
+        // centre close runs for startAnimationDuration (400) before the
+        // container hides.
+        tick(700);
         expect(document.querySelector('.lg-container.lg-show')).toBeNull();
     });
 });
 
 describe('zoom-from-origin dummy image', () => {
-    it('holds the real image until the flight transition actually ends', () => {
-        // The landing is gated on the slide's own transitionend: a fixed
-        // offset lands mid-flight whenever the transition starts late
-        // (busy main thread) and the image is fast (cached).
-        const transitionEvent = (type: string, propertyName: string) =>
-            Object.assign(new Event(type, { bubbles: true }), {
-                propertyName,
-            });
+    it('lands the real image once the open springs rest', () => {
+        // The open flies on springs; the first slide's real image mounts
+        // when they rest, not on a fixed offset (a cached image landing
+        // mid-flight would swap in over the still-scaling thumb).
         const rectSpy = vi
             .spyOn(Element.prototype, 'getBoundingClientRect')
             .mockReturnValue({
@@ -212,19 +210,15 @@ describe('zoom-from-origin dummy image', () => {
         tick(20);
         const item = document.querySelector('.lg-item.lg-current')!;
         expect(document.querySelector('img.lg-dummy-img')).toBeInTheDocument();
+        expect(item).toHaveClass('lg-start-end-progress');
 
-        // Late start, then well past the fixed offset: still flying.
-        tick(280);
-        act(() => {
-            item.dispatchEvent(transitionEvent('transitionstart', 'transform'));
-        });
-        tick(400);
+        // Mid-flight: still flying, the real image held back.
+        tick(300);
         expect(document.querySelector('img.lg-object')).toBeNull();
         expect(item).toHaveClass('lg-start-end-progress');
 
-        act(() => {
-            item.dispatchEvent(transitionEvent('transitionend', 'transform'));
-        });
+        // At rest the slide lands and the real image mounts.
+        tick(1500);
         expect(document.querySelector('img.lg-object')).toBeInTheDocument();
         expect(item).not.toHaveClass('lg-start-end-progress');
         rectSpy.mockRestore();
@@ -416,6 +410,8 @@ describe('closing without a thumbnail to return to', () => {
         // The grid collapses behind a "+N photos" tile before the close.
         screen.getByTestId('trigger-a').hidden = true;
         act(() => ref.current!.closeGallery());
+        // The chrome leaves first; the flight starts once it has gone.
+        tick(150);
         expectCenterClose();
 
         tick(600);
@@ -437,6 +433,7 @@ describe('closing without a thumbnail to return to', () => {
         tick(400);
 
         act(() => ref.current!.closeGallery());
+        tick(150);
         expectCenterClose();
     });
 
@@ -447,11 +444,13 @@ describe('closing without a thumbnail to return to', () => {
 
         act(() => ref.current!.closeGallery());
         const outer = document.querySelector('.lg-outer')!;
+        // The chrome leaves at once; the flight starts once it has gone.
         expect(outer).toHaveClass('lg-closing');
+        expect(currentItem()).not.toHaveClass('lg-start-end-progress');
+        tick(150);
         expect(outer).not.toHaveClass('lg-close-to-center');
         expect(currentItem()).toHaveClass('lg-start-end-progress');
         expect(currentItem().style.transform).toContain('scale3d(');
         expect(currentItem().style.transform).not.toBe(CENTER);
     });
-
 });

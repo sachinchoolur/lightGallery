@@ -22,6 +22,20 @@ const slides: GalleryItem[] = [
     { src: 'c.jpg', alt: 'c', thumb: 'c-t.jpg' },
 ];
 
+/** The timers plus the frame clock, for a frame loop under test. */
+const FRAME_TIMERS = [
+    'setTimeout',
+    'clearTimeout',
+    'setInterval',
+    'clearInterval',
+    'setImmediate',
+    'clearImmediate',
+    'Date',
+    'performance',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+] as const;
+
 function tick(ms: number) {
     act(() => {
         vi.advanceTimersByTime(ms);
@@ -89,10 +103,11 @@ describe('autoplay plugin', () => {
             'lg-start',
         );
 
-        // speed 400 + interval 5000 → next slide fires at 5400.
-        tick(5500);
+        // speed 400 + interval 5000 → next slide fires at 5400; its index
+        // commits at the flight's midpoint, a few frames in.
+        tick(5650);
         expect(counterText()).toBe('2');
-        tick(600);
+        tick(450);
 
         fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
         expect(onAutoplayStop).toHaveBeenCalled();
@@ -116,7 +131,9 @@ describe('autoplay plugin', () => {
         renderGallery({ plugins: [Autoplay] });
         loadCurrent();
         fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
-        tick(5500);
+        // speed 400 + interval 5000 → the advance fires at 5400 and its
+        // index commits at the flight's midpoint, a few frames in.
+        tick(5650);
         expect(counterText()).toBe('2');
 
         // Slide b is still downloading: the show holds and the progress
@@ -136,7 +153,7 @@ describe('autoplay plugin', () => {
         );
         tick(5200);
         expect(counterText()).toBe('2');
-        tick(300);
+        tick(450);
         expect(counterText()).toBe('3');
     });
 
@@ -144,7 +161,9 @@ describe('autoplay plugin', () => {
         renderGallery({ plugins: [Autoplay] });
         loadCurrent();
         fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
-        tick(5500);
+        // speed 400 + interval 5000 → the advance fires at 5400 and its
+        // index commits at the flight's midpoint, a few frames in.
+        tick(5650);
         expect(counterText()).toBe('2');
         fireEvent.error(document.querySelector('img.lg-image[alt="b"]')!);
         // Let the transition settle (its state must render before the
@@ -152,6 +171,168 @@ describe('autoplay plugin', () => {
         tick(600);
         tick(5000);
         expect(counterText()).toBe('3');
+    });
+
+    it('Ken Burns: drifts the photo about its focal point through the dwell, eases it back on a drag, clears it after the slide', () => {
+        // The drift runs on the frame clock: fake it with the timers (a
+        // second useFakeTimers while a clock is installed is ignored).
+        vi.useRealTimers();
+        vi.useFakeTimers({ toFake: [...FRAME_TIMERS] });
+        const focal = slides.map((slide, index) =>
+            index === 0
+                ? { ...slide, focalPoint: { x: 0.25, y: 0.75 } }
+                : slide,
+        );
+        renderGallery({
+            slides: focal,
+            plugins: [Autoplay],
+            speed: 0,
+            // A five-second dwell: the resumed show must still be on
+            // this slide when the exit lands, so the new dwell starts here.
+            autoplay: { kenBurns: true, slideShowInterval: 5000 },
+        });
+        loadCurrent();
+        fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
+        const slide = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        const photo = slide.querySelector<HTMLElement>('img.lg-object')!;
+        const scaleOf = (el: HTMLElement) =>
+            Number(/scale\(([\d.]+)\)/.exec(el.style.transform)?.[1] ?? 1);
+        tick(20);
+        expect(photo.style.transformOrigin).toBe('25% 75%');
+        expect(photo.style.willChange).toBe('transform');
+        // Halfway through the dwell the ease-in-out sine is at half the
+        // travel; the frame loop lands within a frame of it.
+        tick(2500);
+        expect(scaleOf(photo)).toBeGreaterThan(1.025);
+        expect(scaleOf(photo)).toBeLessThan(1.035);
+
+        // A drag interrupts: the show stops and the photo eases back on
+        // the drift spring from where it was, not a snap.
+        const before = scaleOf(photo);
+        // A mouse drag: the show pauses on dragStart, which the gesture
+        // code raises for a mouse (2.x behaviour). jsdom has no
+        // PointerEvent: a MouseEvent carrying the pointer fields.
+        const pointer = (type: string, x: number) => {
+            const event = new MouseEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                clientX: x,
+                clientY: 100,
+            });
+            Object.defineProperty(event, 'pointerId', { value: 1 });
+            Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+            Object.defineProperty(event, 'isPrimary', { value: true });
+            return event;
+        };
+        Object.defineProperty(slide, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        act(() => {
+            slide.dispatchEvent(pointer('pointerdown', 200));
+            // Past the axis lock, short of the commit: the release
+            // snaps back instead of navigating.
+            window.dispatchEvent(pointer('pointermove', 185));
+        });
+        expect(document.querySelector('.lg-outer')).not.toHaveClass(
+            'lg-show-autoplay',
+        );
+        expect(scaleOf(photo)).toBeCloseTo(before, 3);
+        tick(300);
+        const mid = scaleOf(photo);
+        expect(mid).toBeLessThan(before);
+        expect(mid).toBeGreaterThan(1);
+        // The release resumes the show at once; the photo keeps easing
+        // back and the new dwell waits for it, then starts from rest.
+        act(() => {
+            window.dispatchEvent(pointer('pointerup', 150));
+        });
+        expect(document.querySelector('.lg-outer')).toHaveClass(
+            'lg-show-autoplay',
+        );
+        tick(300);
+        expect(scaleOf(photo)).toBeLessThan(mid);
+        // The exit lands within about a second and a half; the new dwell
+        // starts the moment it does.
+        let landed = false;
+        for (let i = 0; i < 60 && !landed; i++) {
+            tick(50);
+            landed = photo.style.transform === '';
+        }
+        expect(landed).toBe(true);
+        expect(photo.style.willChange).toBe('transform');
+        tick(2500);
+        expect(scaleOf(photo)).toBeGreaterThan(1.02);
+    });
+
+    it('Ken Burns: a touch on the outer pauses the show and eases the photo back, its lift resumes', () => {
+        vi.useRealTimers();
+        vi.useFakeTimers({ toFake: [...FRAME_TIMERS] });
+        renderGallery({
+            plugins: [Autoplay],
+            speed: 0,
+            autoplay: { kenBurns: true, slideShowInterval: 5000 },
+        });
+        loadCurrent();
+        fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
+        const slide = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        const photo = slide.querySelector<HTMLElement>('img.lg-object')!;
+        const scaleOf = (el: HTMLElement) =>
+            Number(/scale\(([\d.]+)\)/.exec(el.style.transform)?.[1] ?? 1);
+        tick(2500);
+        const before = scaleOf(photo);
+        expect(before).toBeGreaterThan(1.02);
+        const touch = (type: string) => {
+            const event = new MouseEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                clientX: 200,
+                clientY: 100,
+            });
+            Object.defineProperty(event, 'pointerId', { value: 1 });
+            Object.defineProperty(event, 'pointerType', { value: 'touch' });
+            Object.defineProperty(event, 'isPrimary', { value: true });
+            return event;
+        };
+        act(() => {
+            slide.dispatchEvent(touch('pointerdown'));
+        });
+        expect(document.querySelector('.lg-outer')).not.toHaveClass(
+            'lg-show-autoplay',
+        );
+        expect(scaleOf(photo)).toBeCloseTo(before, 3);
+        tick(300);
+        expect(scaleOf(photo)).toBeLessThan(before);
+        act(() => {
+            window.dispatchEvent(touch('pointerup'));
+        });
+        expect(document.querySelector('.lg-outer')).toHaveClass(
+            'lg-show-autoplay',
+        );
+    });
+
+    it('Ken Burns: stays still under reduced motion', () => {
+        vi.useRealTimers();
+        vi.useFakeTimers({ toFake: [...FRAME_TIMERS] });
+        renderGallery({
+            plugins: [Autoplay],
+            speed: 0,
+            motion: 'reduced',
+            autoplay: { kenBurns: true, slideShowInterval: 1000 },
+        });
+        loadCurrent();
+        fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
+        tick(600);
+        const slide = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        const photo = slide.querySelector<HTMLElement>('img.lg-object')!;
+        expect(photo.style.transform).toBe('');
+        expect(photo.style.willChange).toBe('');
     });
 });
 
@@ -275,7 +456,8 @@ describe('hash plugin', () => {
         loadCurrent('b');
 
         fireEvent.keyDown(document, { key: 'Escape' });
-        tick(500);
+        // The chrome leaves (142 ms), then the close runs.
+        tick(700);
         expect(window.location.hash).not.toContain('lg=g2');
     });
 });
@@ -289,6 +471,9 @@ describe('pager plugin', () => {
         expect(dots[0]).toHaveClass('lg-pager-active');
 
         fireEvent.click(dots[2]!.querySelector('.lg-pager')!);
+        // A press flies the slides on the position engine: the index
+        // commits at the flight's midpoint, a few frames in.
+        tick(150);
         expect(counterText()).toBe('3');
         tick(600);
         expect(dots[2]).toHaveClass('lg-pager-active');
@@ -471,18 +656,22 @@ describe('rotate plugin', () => {
         expect(wrapper()).not.toBeNull();
 
         fireEvent.click(screen.getByLabelText('Rotate right'));
+        // The first frame is the pose shown so far: the turn runs on
+        // springs that settle in rotateSpeed, and the event fires at rest.
+        expect(wrapper().style.transform).toBe('rotate(0deg) scale3d(1, 1, 1)');
+        expect(onRotateRight).not.toHaveBeenCalled();
+        tick(800);
         expect(wrapper().style.transform).toBe(
             'rotate(90deg) scale3d(1, 1, 1)',
         );
-        tick(450);
         expect(onRotateRight).toHaveBeenCalledWith({ rotate: 90 });
 
         // At 90°, a horizontal flip toggles the vertical axis (2.x).
         fireEvent.click(screen.getByLabelText('Flip horizontal'));
+        tick(800);
         expect(wrapper().style.transform).toBe(
             'rotate(90deg) scale3d(1, -1, 1)',
         );
-        tick(450);
     });
 
     it('composes inside the zoom wrapper', () => {
@@ -509,16 +698,16 @@ describe('rotate plugin', () => {
         Object.defineProperty(wrapper, 'clientHeight', { value: 614 });
 
         fireEvent.click(screen.getByLabelText('Rotate right'));
+        tick(800);
         const scale = 614 / 921;
         expect(wrapper.style.transform).toBe(
             `rotate(90deg) scale3d(${scale}, ${scale}, 1)`,
         );
-        tick(450);
 
         // Back at 180° the laid-out fit applies again: scale 1.
         fireEvent.click(screen.getByLabelText('Rotate right'));
+        tick(800);
         expect(wrapper.style.transform).toBe('rotate(180deg) scale3d(1, 1, 1)');
-        tick(450);
     });
 });
 

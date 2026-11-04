@@ -3,6 +3,12 @@ import type { ImageSize } from '@lightgallery/headless';
 
 import type { GalleryItem } from './types';
 
+/** A loading slide's placeholder: the thumbnail and the photo's box. */
+export interface SlidePlaceholder {
+    src: string;
+    box: ImageSize;
+}
+
 export interface ImageSlideProps {
     item: GalleryItem;
     index: number;
@@ -14,6 +20,11 @@ export interface ImageSlideProps {
     dummyOffset?: { x: number; y: number } | null;
     /** Hold back the real `<img>` while the origin flight runs (2.x). */
     deferSrc?: boolean;
+    /**
+     * Sharpen on load: the thumbnail, blurred and cover-cropped into the
+     * photo's box, under the photo while it loads.
+     */
+    placeholder?: SlidePlaceholder | null;
     onLoad: () => void;
     onError: () => void;
 }
@@ -30,6 +41,7 @@ export function ImageSlide({
     dummySize,
     dummyOffset,
     deferSrc,
+    placeholder,
     onLoad,
     onError,
 }: ImageSlideProps): ReactElement {
@@ -38,6 +50,28 @@ export function ImageSlide({
         : 'translate(-50%, -50%)';
     return (
         <picture className="lg-img-wrap">
+            {placeholder && (
+                <span
+                    className="lg-placeholder-box"
+                    aria-hidden="true"
+                    data-index={index}
+                    // Sized like the dummy image: the photo's fitted box,
+                    // centred by its own half size.
+                    style={{
+                        width: `${placeholder.box.width}px`,
+                        height: `${placeholder.box.height}px`,
+                        marginLeft: `-${placeholder.box.width / 2}px`,
+                        marginTop: `-${placeholder.box.height / 2}px`,
+                    }}
+                >
+                    <img
+                        className="lg-placeholder"
+                        src={placeholder.src}
+                        alt=""
+                        draggable={false}
+                    />
+                </span>
+            )}
             {!deferSrc &&
                 item.sources?.map((source, sourceIndex) => (
                     <source

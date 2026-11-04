@@ -1,9 +1,17 @@
-import { autoplayDefaultIcons } from '@lightgallery/headless';
+import {
+    autoplayDefaultIcons,
+    getKenBurnsExit,
+    getKenBurnsOrigin,
+    getKenBurnsScale,
+    getKenBurnsTransform,
+    KEN_BURNS_SCALE,
+} from '@lightgallery/headless';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { cx } from '../../cx';
 import { useGalleryInternal } from '../../context';
 import { useCustomIcons } from '../../icons';
+import { runSprings } from '../../springRunner';
 import { usePluginSettings } from '../runtime';
 import type { LgPlugin, PluginContext } from '../types';
 
@@ -32,6 +40,16 @@ export interface AutoplaySettings {
     /** Show the play/pause toolbar button. */
     autoplayControls: boolean;
     /**
+     * Ken Burns during the slideshow: while a slide dwells, its photo
+     * scales from 1 to 1.06 about the item's `focalPoint` (the centre
+     * when unset), so the show drifts toward what matters. A touch, a
+     * drag or a stop eases it back instead of snapping. Off under
+     * reduced motion.
+     * @version 3.3
+     * See <a href="/docs/settings/#kenBurns">kenBurns</a>.
+     */
+    kenBurns: boolean;
+    /**
      * @deprecated Set these labels on the core `strings` object instead —
      * an explicitly set key here still wins (alias).
      */
@@ -45,6 +63,7 @@ export const autoplaySettings: AutoplaySettings = {
     progressBar: true,
     forceSlideShowAutoplay: false,
     autoplayControls: true,
+    kenBurns: false,
 };
 
 const TOGGLE_EVENT = 'lg-autoplay-toggle';
@@ -56,6 +75,20 @@ const CYCLE_EVENT = 'lg-autoplay-cycle';
 
 interface AutoplayCycleDetail {
     counting: boolean;
+}
+
+/**
+ * A photo drifting through its dwell (Ken Burns): the slide and its
+ * photo, the frame loop while the dwell runs, the scale it has reached,
+ * and the exit spring once something interrupts it.
+ */
+interface KenBurnsRun {
+    index: number;
+    /** The photo, once the frame loop has found it. */
+    img: HTMLElement | null;
+    raf: number | null;
+    scale: number;
+    cancelExit: (() => void) | null;
 }
 
 function AutoplayButton(): ReactElement | null {
@@ -145,6 +178,7 @@ function AutoplayProgressBar(): ReactElement | null {
 function useAutoplayPlugin(ctx: PluginContext): void {
     const settings = ctx.settings as unknown as AutoplaySettings & {
         speed: number;
+        motion: string;
     };
     const enabled = settings.autoplay;
     const open = ctx.state.open;
@@ -166,6 +200,181 @@ function useAutoplayPlugin(ctx: PluginContext): void {
         }
         const { events, layout } = ctxRef.current;
 
+        // The dwell drift (`kenBurns`) on the slide on screen, and the
+        // one the advance left on the departing slide: it keeps its scale
+        // through the flight and is cleared once the slide has gone, so
+        // nothing snaps while it is still in view.
+        let kenBurns: KenBurnsRun | null = null;
+        let departing: KenBurnsRun | null = null;
+        // A drift easing back on its exit spring, and the dwell waiting
+        // on it.
+        let exiting: KenBurnsRun | null = null;
+        let pendingKenBurns: number | null = null;
+        const freezeKenBurns = (run: KenBurnsRun): KenBurnsRun => {
+            if (run.raf !== null) {
+                cancelAnimationFrame(run.raf);
+                run.raf = null;
+            }
+            return run;
+        };
+        const clearKenBurns = (run: KenBurnsRun) => {
+            freezeKenBurns(run);
+            const cancelExit = run.cancelExit;
+            run.cancelExit = null;
+            cancelExit?.();
+            if (run.img) {
+                run.img.style.transform = '';
+                run.img.style.transformOrigin = '';
+                run.img.style.willChange = '';
+            }
+            if (kenBurns === run) {
+                kenBurns = null;
+            }
+            if (departing === run) {
+                departing = null;
+            }
+            if (exiting === run) {
+                exiting = null;
+                pendingKenBurns = null;
+            }
+        };
+        // Start the drift on the slide at `index`: the photo scales
+        // toward the item's focal point over the cycle, one style write
+        // per frame. Off under reduced motion. The slide is the current
+        // one, or the one arriving as the advance's next.
+        const startKenBurns = (index: number) => {
+            const cfg = settingsRef.current;
+            if (!cfg.kenBurns || cfg.motion === 'reduced') {
+                return;
+            }
+            if (kenBurns?.index === index) {
+                return;
+            }
+            // The slide's photo is still easing back from the last dwell
+            // (a drag paused the show and the release resumed it): the
+            // new dwell starts from rest once the exit lands, not over it.
+            if (exiting?.index === index) {
+                pendingKenBurns = index;
+                return;
+            }
+            if (kenBurns) {
+                if (departing) {
+                    clearKenBurns(departing);
+                }
+                departing = freezeKenBurns(kenBurns);
+                kenBurns = null;
+            }
+            const run: KenBurnsRun = {
+                index,
+                img: null,
+                raf: null,
+                scale: 1,
+                cancelExit: null,
+            };
+            kenBurns = run;
+            const dwell = cfg.speed + cfg.slideShowInterval;
+            // The slide is the current one, or the one arriving as the
+            // advance's next; at the advance's own instant the framework
+            // may not have given it its place yet, so the loop looks
+            // again each frame until it is there. The dwell is timed on
+            // the frame clock from the frame that finds the photo.
+            const resolve = (): boolean => {
+                const { state, refs, items } = ctxRef.current;
+                const slide =
+                    index === state.currentIndex
+                        ? refs.getCurrentSlide()
+                        : refs
+                              .getOuter()
+                              ?.querySelector<HTMLElement>(
+                                  '.lg-item.lg-next-slide',
+                              );
+                const img = slide?.querySelector<HTMLElement>('.lg-object');
+                if (!img) {
+                    return false;
+                }
+                run.img = img;
+                img.style.transformOrigin = getKenBurnsOrigin(
+                    items[index]?.focalPoint,
+                );
+                // The layer hint lives on the photo while the drift runs
+                // only (inline: the framework owns the class attribute);
+                // a permanent layer on every full-size photo would cost
+                // memory.
+                img.style.willChange = 'transform';
+                return true;
+            };
+            let startedAt: number | null = null;
+            const tick = (now: number) => {
+                run.raf = null;
+                if (!run.img && !resolve()) {
+                    run.raf = requestAnimationFrame(tick);
+                    return;
+                }
+                startedAt ??= now;
+                run.scale = getKenBurnsScale(now - startedAt, dwell);
+                run.img!.style.transform = getKenBurnsTransform(run.scale);
+                if (run.scale < KEN_BURNS_SCALE) {
+                    run.raf = requestAnimationFrame(tick);
+                }
+            };
+            resolve();
+            run.raf = requestAnimationFrame(tick);
+        };
+        // Ease the photo back to rest on the drift spring, from wherever
+        // the dwell left it, instead of snapping: a touch, a drag, a stop.
+        const exitKenBurns = () => {
+            const run = kenBurns;
+            if (!run) {
+                return;
+            }
+            kenBurns = null;
+            pendingKenBurns = null;
+            freezeKenBurns(run);
+            const img = run.img;
+            if (!img || run.scale <= 1 || run.cancelExit) {
+                clearKenBurns(run);
+                return;
+            }
+            if (exiting) {
+                clearKenBurns(exiting);
+            }
+            exiting = run;
+            const cancel = runSprings(
+                [getKenBurnsExit(run.scale)],
+                ([scale]) => {
+                    img.style.transform = getKenBurnsTransform(scale!);
+                },
+                () => {
+                    // The dwell waiting on this exit, read before the
+                    // clear drops it with the run.
+                    const pending = pendingKenBurns;
+                    clearKenBurns(run);
+                    // Only while the show still dwells on that slide: a
+                    // show that moved on starts the next slide's drift
+                    // itself.
+                    if (
+                        pending !== null &&
+                        runningRef.current &&
+                        pending === ctxRef.current.state.currentIndex
+                    ) {
+                        startKenBurns(pending);
+                    }
+                },
+                { elements: [img] },
+            );
+            run.cancelExit = () => {
+                cancel();
+            };
+        };
+        const clearAllKenBurns = () => {
+            for (const run of [kenBurns, departing, exiting]) {
+                if (run) {
+                    clearKenBurns(run);
+                }
+            }
+            pendingKenBurns = null;
+        };
+
         const clearTimer = () => {
             if (timerRef.current !== null) {
                 window.clearTimeout(timerRef.current);
@@ -173,7 +382,8 @@ function useAutoplayPlugin(ctx: PluginContext): void {
             }
             waitingForRef.current = null;
         };
-        const countdown = () => {
+        // Count the dwell of the slide at `index` down, its drift with it.
+        const countdown = (index: number) => {
             clearTimer();
             const cfg = settingsRef.current;
             timerRef.current = window.setTimeout(() => {
@@ -181,6 +391,7 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                 advance();
             }, cfg.speed + cfg.slideShowInterval);
             events.emit(CYCLE_EVENT, { counting: true });
+            startKenBurns(index);
         };
         // Arm the countdown for the slide at `index`. A slide still
         // loading holds it (and the bar at zero) until its slideItemLoad
@@ -195,7 +406,7 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                 index === settledIndex ||
                 ctxRef.current.state.loadedSlides.has(index)
             ) {
-                countdown();
+                countdown(index);
                 return;
             }
             waitingForRef.current = index;
@@ -206,7 +417,7 @@ function useAutoplayPlugin(ctx: PluginContext): void {
             // Mid-transition (a tiny interval, or a long slideDelay) the
             // core ignores navigation; try again after another cycle.
             if (state.transitioning) {
-                countdown();
+                countdown(state.currentIndex);
                 return;
             }
             const next =
@@ -215,7 +426,7 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                     : 0;
             fromAutoRef.current = true;
             events.emit('autoplay', { index: next });
-            actions.navigate(next, 'next');
+            actions.fly(next, 'next');
             if (runningRef.current) {
                 schedule(next);
             }
@@ -226,6 +437,7 @@ function useAutoplayPlugin(ctx: PluginContext): void {
             }
             runningRef.current = false;
             clearTimer();
+            exitKenBurns();
             layout.setOuterClass('lg-show-autoplay', false);
             events.emit('autoplayStop', {
                 index: ctxRef.current.state.currentIndex,
@@ -242,6 +454,38 @@ function useAutoplayPlugin(ctx: PluginContext): void {
             schedule(currentIndex, settledIndex);
         };
 
+        const pause = () => {
+            if (runningRef.current) {
+                stop();
+                pausedOnDragRef.current = true;
+            }
+        };
+        const resume = () => {
+            if (pausedOnDragRef.current) {
+                pausedOnDragRef.current = false;
+                start();
+            }
+        };
+        // A touch on the outer pauses the show until it lifts. Read on
+        // the document: the outer may not be mounted when this binds.
+        const onTouchDown = (event: PointerEvent) => {
+            const outer = ctxRef.current.refs.getOuter();
+            if (
+                event.pointerType !== 'mouse' &&
+                outer?.contains(event.target as Node)
+            ) {
+                pause();
+            }
+        };
+        const onTouchUp = (event: PointerEvent) => {
+            if (event.pointerType !== 'mouse') {
+                resume();
+            }
+        };
+        document.addEventListener('pointerdown', onTouchDown);
+        window.addEventListener('pointerup', onTouchUp);
+        window.addEventListener('pointercancel', onTouchUp);
+
         const offs = [
             events.on(TOGGLE_EVENT, () => {
                 if (runningRef.current) {
@@ -250,19 +494,10 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                     start();
                 }
             }),
-            // Pause during drags; resume after (2.x behavior).
-            events.on('dragStart', () => {
-                if (runningRef.current) {
-                    stop();
-                    pausedOnDragRef.current = true;
-                }
-            }),
-            events.on('dragEnd', () => {
-                if (pausedOnDragRef.current) {
-                    pausedOnDragRef.current = false;
-                    start();
-                }
-            }),
+            // Pause during drags (the gesture code raises dragStart for a
+            // mouse) and under a touch; resume after.
+            events.on('dragStart', pause),
+            events.on('dragEnd', resume),
             // User-initiated navigation stops the show unless forced.
             events.on('beforeSlide', () => {
                 if (!fromAutoRef.current && runningRef.current) {
@@ -274,6 +509,14 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                 fromAutoRef.current = false;
             }),
             events.on('afterSlide', () => {
+                // The slide the advance left has gone: its drift goes
+                // with it.
+                const { currentIndex } = ctxRef.current.state;
+                for (const run of [departing, kenBurns, exiting]) {
+                    if (run && run.index !== currentIndex) {
+                        clearKenBurns(run);
+                    }
+                }
                 if (
                     pausedOnSlideChangeRef.current &&
                     !runningRef.current &&
@@ -290,7 +533,7 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                     runningRef.current &&
                     waitingForRef.current === detail.index
                 ) {
-                    countdown();
+                    countdown(detail.index);
                 }
             }),
         ];
@@ -306,7 +549,13 @@ function useAutoplayPlugin(ctx: PluginContext): void {
 
         return () => {
             offs.forEach((off) => off());
+            document.removeEventListener('pointerdown', onTouchDown);
+            window.removeEventListener('pointerup', onTouchUp);
+            window.removeEventListener('pointercancel', onTouchUp);
             startedFromLoad?.();
+            // The gallery closes or the show is torn down: nothing to
+            // ease, the drift goes at once.
+            clearAllKenBurns();
             stop();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps

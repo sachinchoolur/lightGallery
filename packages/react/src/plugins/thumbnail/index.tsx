@@ -7,11 +7,14 @@ import {
     type ReactElement,
 } from 'react';
 import {
+    MOTION_SPRINGS,
     clampThumbTranslate,
+    getNavSpring,
     getActiveThumbTranslate,
     getElasticThumbTranslate,
     getScrubThumbIndex,
     getThumbCorridorWindow,
+    getThumbLeft,
     getThumbTotalWidth,
     getThumbWindow,
     getVideoInfo,
@@ -31,6 +34,8 @@ import {
 } from '../../context';
 import { useEventCallback } from '../../hooks';
 import { useCustomIcons } from '../../icons';
+import { createRingDriver } from '../../indicatorRunners';
+import { getSpringTransition } from '../../springEasing';
 import { runSprings } from '../../springRunner';
 import { usePluginSettings } from '../runtime';
 import type { GalleryItem } from '../../types';
@@ -51,9 +56,9 @@ export interface ThumbnailSettings {
     currentPagerPosition: ThumbPagerPosition;
     /** Strip alignment when the thumbs are narrower than the gallery. */
     alignThumbnails: 'left' | 'middle' | 'right';
-    /** Width of each thumbnail (px). */
+    /** Width of each thumbnail (px): 100; 60 on mobile devices through the default `mobileSettings`. */
     thumbWidth: number;
-    /** Height of each thumbnail (CSS length). */
+    /** Height of each thumbnail (CSS length): '80px'; '48px' on mobile devices through the default `mobileSettings`. */
     thumbHeight: string;
     /** Spacing between thumbnails (px). */
     thumbMargin: number;
@@ -118,6 +123,10 @@ function ThumbnailStrip(): ReactElement | null {
 
     const outerRef = useRef<HTMLDivElement>(null);
     const trackRef = useRef<HTMLDivElement>(null);
+    // The ring that marks the current thumb: it reads the navigation's
+    // travel (a drag places it, a flight is followed on the snap
+    // spring) and glides on a thumb press. Styles only, per frame.
+    const ringRef = useRef<HTMLSpanElement>(null);
     const [stripWidth, setStripWidth] = useState(0);
     const [translate, setTranslate] = useState(0);
     const [dragging, setDragging] = useState(false);
@@ -262,6 +271,51 @@ function ThumbnailStrip(): ReactElement | null {
         const timer = setTimeout(() => setInstantOpen(false), settings.speed);
         return () => clearTimeout(timer);
     }, [state.open, settings.speed]);
+
+    const geometryRef = useRef({ settings, totalWidth, isRtl });
+    geometryRef.current = { settings, totalWidth, isRtl };
+    const ringDriverRef = useRef(
+        createRingDriver({
+            el: () => ringRef.current,
+            thumbWidth: () => geometryRef.current.settings.thumbWidth,
+            xAt: (position) => {
+                const {
+                    settings: cfg,
+                    totalWidth: total,
+                    isRtl: rtl,
+                } = geometryRef.current;
+                return getThumbLeft(
+                    position,
+                    cfg.thumbWidth,
+                    cfg.thumbMargin,
+                    total,
+                    rtl ? 'rtl' : 'ltr',
+                );
+            },
+            motion: () => geometryRef.current.settings.motion,
+        }),
+    );
+    const ring = ringDriverRef.current;
+    useEffect(() => {
+        const unsubscribe = internal.subscribePosition((travel) =>
+            ring.onTravel(travel),
+        );
+        return () => {
+            unsubscribe();
+            ring.stop();
+        };
+    }, [internal, ring]);
+    // A navigation that is not a travel (a thumb press, a far jump)
+    // glides the ring there; a scrub's steps place it; the open places it.
+    useLayoutEffect(() => {
+        if (internal.travelRef.current) {
+            return;
+        }
+        ring.move(
+            state.currentIndex,
+            scrubActiveRef.current || !state.open ? 'jump' : 'glide',
+        );
+    }, [internal, ring, state.currentIndex, state.open, totalWidth, isRtl]);
 
     // Keep the active thumbnail at the pager position.
     useEffect(() => {
@@ -466,6 +520,7 @@ function ThumbnailStrip(): ReactElement | null {
             springCancelRef.current = runSprings(
                 [
                     {
+                        ...MOTION_SPRINGS.glide,
                         from: translateRef.current,
                         velocity: translateVelocity,
                         target,
@@ -505,6 +560,8 @@ function ThumbnailStrip(): ReactElement | null {
         return null;
     }
 
+    const stripTransition = getSpringTransition(getNavSpring(settings.speed));
+
     return (
         <div
             ref={outerRef}
@@ -530,10 +587,14 @@ function ThumbnailStrip(): ReactElement | null {
                         ? {
                               width: `${totalWidth}px`,
                               position: 'relative',
+                              // The strip travels on the navigation
+                              // spring: the same curve family as the
+                              // finger's release, within 1% at `speed`.
                               transitionDuration:
                                   dragging || instantOpen
                                       ? '0ms'
-                                      : `${settings.speed}ms`,
+                                      : `${stripTransition.duration}ms`,
+                              transitionTimingFunction: stripTransition.easing,
                               transform: `translate3d(${toTrackX(
                                   dragging ? translateRef.current : translate,
                               )}px, 0px, 0px)`,
@@ -600,6 +661,16 @@ function ThumbnailStrip(): ReactElement | null {
                         }}
                     />
                 )}
+                <span
+                    ref={ringRef}
+                    className="lg-thumb-ring"
+                    aria-hidden="true"
+                    style={{ height: settings.thumbHeight }}
+                >
+                    <i className="lg-thumb-ring-cap" />
+                    <i className="lg-thumb-ring-rail" />
+                    <i className="lg-thumb-ring-cap" />
+                </span>
             </div>
         </div>
     );

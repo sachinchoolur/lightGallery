@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getRubberBand } from '@lightgallery/headless';
+
 import { LightGallery, type GalleryItem } from './index';
 import Thumbnail from './plugins/thumbnail';
 
@@ -197,6 +199,9 @@ describe('thumbnail strip physics', () => {
     // jsdom strip width is 0, so the initial pager translate is 49px
     // (the middle-pager offset) and the clamp range is [0, totalWidth].
     const START_TRANSLATE = 49;
+    // 10 thumbs × (100 px + 5 px margin); with a 0-width strip it is also
+    // the edge wall's limit.
+    const TOTAL_WIDTH = 1050;
 
     function trackX(track: HTMLElement): number {
         return parseFloat(track.style.transform.replace('translate3d(', ''));
@@ -233,10 +238,14 @@ describe('thumbnail strip physics', () => {
         const track = renderStrip();
         firePointer(track, 'pointerdown', 100);
         tick(16);
-        // Drag right past the leading edge: the raw overshoot compresses
-        // by the shared edge friction (0.35).
+        // Drag right past the leading edge: the raw overshoot meets the
+        // shared edge wall (jsdom's 0-width strip makes the whole strip
+        // the limit).
         firePointer(window, 'pointermove', 200);
-        expect(trackX(track)).toBeCloseTo(-((START_TRANSLATE - 100) * 0.35), 1);
+        expect(trackX(track)).toBeCloseTo(
+            -getRubberBand(START_TRANSLATE - 100, TOTAL_WIDTH),
+            1,
+        );
         firePointer(window, 'pointerup', 200);
         // The release spring pulls the overshoot back to the bound.
         settleSpring();

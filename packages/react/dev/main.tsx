@@ -7,6 +7,7 @@ import {
     type LightGalleryRefHandle,
 } from '@lightgallery/react';
 import type { GalleryMode } from '@lightgallery/headless';
+import { startMotionLab } from '../../../dev-vanilla/motion-lab';
 
 import Autoplay from '@lightgallery/react/plugins/autoplay';
 import { JustifiedGrid } from '@lightgallery/react/plugins/justified';
@@ -63,6 +64,9 @@ const TRANSITION_MODES: GalleryMode[] = [
     'lg-soft-zoom',
     'lg-scale-up',
     'lg-slide-skew',
+    'lg-parallax',
+    'lg-stack',
+    'lg-wipe',
 ];
 
 const picsum = (id: number, w: number, h: number) =>
@@ -212,6 +216,32 @@ function ImagesScenario() {
     return (
         <LightGallery plugins={[Thumbnail, Zoom]}>
             <Grid slides={items} />
+        </LightGallery>
+    );
+}
+
+/** Where the autoplay scenario's drift goes on each photo. */
+const FOCAL_POINTS = [
+    { x: 0.5, y: 0.35 },
+    { x: 0.3, y: 0.5 },
+    { x: 0.65, y: 0.4 },
+    { x: 0.5, y: 0.6 },
+];
+const autoplayItems = items
+    .slice(0, 4)
+    .map((item, index) => ({ ...item, focalPoint: FOCAL_POINTS[index] }));
+
+function AutoplayScenario() {
+    return (
+        <LightGallery
+            plugins={[Thumbnail, Autoplay]}
+            autoplay={{
+                slideShowAutoplay: true,
+                slideShowInterval: 3000,
+                kenBurns: true,
+            }}
+        >
+            <Grid slides={autoplayItems} />
         </LightGallery>
     );
 }
@@ -500,6 +530,12 @@ const SCENARIOS: {
         Component: ImagesScenario,
     },
     {
+        id: 'autoplay',
+        title: 'Autoplay',
+        note: 'Slideshow with Ken Burns: each photo drifts toward its focal point through the dwell; a drag eases it back.',
+        Component: AutoplayScenario,
+    },
+    {
         id: 'origin-crop',
         title: 'Origin crop',
         note: 'Same grid with the originCrop plugin: cover-cropped tiles fly from their crop.',
@@ -627,6 +663,9 @@ style.textContent = `
     .scenario-nav a.active { font-weight: 700; text-decoration: underline; }
     .scenario-note { color: #667; margin: 0 0 12px; }`;
 document.head.appendChild(style);
+
+// `?motion=lab`: slow motion and a HUD over any scenario.
+startMotionLab();
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>

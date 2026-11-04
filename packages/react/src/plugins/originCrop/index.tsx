@@ -1,5 +1,6 @@
 import {
     getOriginCropFlight,
+    getOriginPose,
     getOriginTransform,
     getOriginWindow,
     isWholeImage,
@@ -10,7 +11,12 @@ import {
     type OriginWindowInput,
     type RectLike,
 } from '@lightgallery/headless';
-import { useEffect, useRef, type CSSProperties, type ReactElement } from 'react';
+import {
+    useEffect,
+    useRef,
+    type CSSProperties,
+    type ReactElement,
+} from 'react';
 
 import { useGalleryInternal, useGallerySettings } from '../../context';
 import { useIsoLayoutEffect } from '../../hooks';
@@ -138,6 +144,7 @@ export function resolveOriginCropFlight(
     if (!cropped) {
         return {
             transform: getOriginTransform({ ...stage, imageSize }),
+            pose: getOriginPose({ ...stage, imageSize }),
             region: origin.region,
             dummySrc,
         };
@@ -149,7 +156,9 @@ export function resolveOriginCropFlight(
     });
     return {
         transform: crop.transform,
+        pose: crop.pose,
         boxes: { outer: crop.outer, inner: crop.inner },
+        boxShifts: { outer: crop.outerShift, inner: crop.innerShift },
         region: origin.region,
         dummySrc,
     };
@@ -189,7 +198,12 @@ export function OriginCropStage({
 
     let outer: CSSProperties = BOX;
     let inner: CSSProperties = BOX;
-    if (originAnim && boxes) {
+    if (originAnim && boxes && originAnim.spring) {
+        // A spring flight writes the boxes' translation each frame (the
+        // gesture hook, with the slide's): they crop, nothing else.
+        outer = { ...BOX, overflow: 'hidden' };
+        inner = outer;
+    } else if (originAnim && boxes) {
         const atCrop = !!originAnim.closing || originAnim.stage !== 'run';
         const transitioning = originAnim.stage !== 'init';
         const shared: CSSProperties = {

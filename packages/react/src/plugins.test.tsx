@@ -2,7 +2,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LightGallery, type GalleryItem } from './index';
+import { getNavSpring } from '@lightgallery/headless';
+
+import { LightGallery, LightGalleryItem, type GalleryItem } from './index';
+import { getSpringTransition } from './springEasing';
 import Thumbnail, { thumbnailSettings } from './plugins/thumbnail';
 import Video from './plugins/video';
 import Zoom, { zoomSettings } from './plugins/zoom';
@@ -209,11 +212,12 @@ describe('plugin runtime', () => {
         // class is the zoom target contract).
         tick(350);
         fireEvent.dblClick(img);
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+        tick(2000);
         expect(
             document.querySelector<HTMLElement>('.lg-zoom-scale')!.style
                 .transform,
         ).toBe('scale3d(2, 2, 1)');
-        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
     });
 });
 
@@ -234,7 +238,20 @@ describe('thumbnail plugin', () => {
         expect(track.style.transitionDuration).toBe('0ms');
 
         tick(600);
-        expect(track.style.transitionDuration).toBe('400ms');
+        // The strip travels on the navigation spring derived from
+        // `speed`: within 1% at 400 ms, at rest at the curve's end.
+        const travel = getSpringTransition(getNavSpring(400));
+        expect(travel.duration).toBeGreaterThan(400);
+        expect(track.style.transitionDuration).toBe(`${travel.duration}ms`);
+        expect(track.style.transitionTimingFunction).toBe(travel.easing);
+    });
+
+    it('sizes the thumbnails smaller on a mobile device through the default mobile settings', () => {
+        renderGallery({ plugins: [Thumbnail], isMobile: () => true });
+        loadCurrent();
+        const thumb = document.querySelector<HTMLElement>('.lg-thumb-item')!;
+        expect(thumb.style.width).toBe('60px');
+        expect(thumb.style.height).toBe('48px');
     });
 
     it('renders the strip with active sync and click navigation', () => {
@@ -258,6 +275,9 @@ describe('thumbnail plugin', () => {
         });
 
         fireEvent.click(thumbs[2]!);
+        // A press flies the slides on the position engine: the index
+        // commits at the flight's midpoint, a few frames in.
+        tick(150);
         expect(counterText()).toBe('3');
         tick(600);
         expect(thumbs[2]).toHaveClass('active');
@@ -355,6 +375,29 @@ describe('video plugin', () => {
         );
         expect(frame).not.toBeNull();
         expect(frame!.src).toContain('player.vimeo.com/video/112836958');
+    });
+
+    it('keeps the poster up until the player has loaded, then lets it go after the crossfade', () => {
+        renderGallery({ slides: videoSlides, plugins: [Video], index: 2 });
+        fireEvent.click(screen.getByLabelText('Play video'));
+        const cont = document.querySelector(
+            '.lg-item.lg-current .lg-video-cont',
+        )!;
+        const frame = cont.querySelector('iframe.lg-video-object')!;
+        // The player is still loading: the poster and its ring stay.
+        expect(cont).toHaveClass('lg-has-video', 'lg-video-loading');
+        expect(cont).not.toHaveClass('lg-video-loaded');
+        expect(cont.querySelector('img.lg-video-poster')).not.toBeNull();
+
+        fireEvent.load(frame);
+        // Loaded: the crossfade runs with the poster still in place.
+        expect(cont).toHaveClass('lg-video-loaded');
+        expect(cont).not.toHaveClass('lg-video-loading');
+        expect(cont.querySelector('img.lg-video-poster')).not.toBeNull();
+
+        tick(300);
+        expect(cont.querySelector('img.lg-video-poster')).toBeNull();
+        expect(cont).toHaveClass('lg-video-loaded');
     });
 
     it('settles the slide when the poster fails to load', () => {
@@ -484,6 +527,9 @@ describe('video plugin', () => {
         });
 
         fireEvent.click(screen.getByLabelText('Next slide'));
+        // A press flies the slides on the position engine: the index
+        // commits at the flight's midpoint, a few frames in.
+        tick(150);
         expect(postMessage).toHaveBeenCalledWith(
             '{"event":"command","func":"pauseVideo","args":""}',
             '*',
@@ -495,7 +541,7 @@ describe('video plugin', () => {
 describe('zoom plugin', () => {
     function firePointer(
         target: EventTarget,
-        type: 'pointerdown' | 'pointermove' | 'pointerup',
+        type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
         init: { x: number; y: number; pointerId?: number },
     ) {
         const event = new MouseEvent(type, {
@@ -513,13 +559,46 @@ describe('zoom plugin', () => {
         });
     }
 
+    const pan = () => document.querySelector<HTMLElement>('.lg-zoom-pan')!;
+    const scaleEl = () =>
+        document.querySelector<HTMLElement>('.lg-zoom-scale')!;
+    const image = () =>
+        document.querySelector<HTMLElement>('.lg-zoom-pan img.lg-image')!;
+    const scaleOf = () =>
+        parseFloat(/scale3d\(([\d.e-]+)/.exec(scaleEl().style.transform)![1]!);
+    const panOf = () => {
+        const m = /translate3d\(([-\d.e]+)px, ([-\d.e]+)px/.exec(
+            pan().style.transform,
+        )!;
+        return { x: parseFloat(m[1]!), y: parseFloat(m[2]!) };
+    };
+    // jsdom has no layout: the photo is fitted at 400 × 300 in a 400 ×
+    // 300 slide, natural 1600, so actual size is 4 and the pan bounds
+    // there ±600 × ±450.
+    const stubGeometry = () => {
+        const img = image();
+        Object.defineProperty(img, 'offsetWidth', { value: 400 });
+        Object.defineProperty(img, 'offsetHeight', { value: 300 });
+        Object.defineProperty(img, 'naturalWidth', { value: 1600 });
+        const slide = img.closest<HTMLElement>('.lg-item')!;
+        Object.defineProperty(slide, 'offsetWidth', { value: 400 });
+        Object.defineProperty(slide, 'offsetHeight', { value: 300 });
+    };
+    // Two fingers 100 px apart, the spread then changed by 10 px so the
+    // pinch locks (and re-bases) before the move under test.
+    const lockPinch = (a: number, b: number) => {
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: a });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: b });
+        firePointer(window, 'pointermove', { x: 210, y: 100, pointerId: b });
+        // The pinch applies once per animation frame.
+        tick(16);
+    };
+
     function zoomIn() {
         loadCurrent();
-        tick(350); // enableZoomAfter
+        tick(350);
         // Double-click zoom is gated to the image itself (2.x behavior).
-        fireEvent.dblClick(
-            document.querySelector('.lg-zoom-pan img.lg-image')!,
-        );
+        fireEvent.dblClick(image());
     }
 
     it('shows the actual-size button and zooms on double click', () => {
@@ -538,22 +617,22 @@ describe('zoom plugin', () => {
         expect(screen.queryByLabelText('Zoom in')).toBeNull();
 
         zoomIn();
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
-        // jsdom has no layout → the actual-size fallback scale is 2.
-        expect(scaleEl.style.transform).toBe('scale3d(2, 2, 1)');
+        // The landing state shows at once; the spring lands later.
         expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
         expect(actual).toHaveClass('lg-zoom-out');
         expect(actual).not.toHaveClass('lg-zoom-in');
+        tick(2000);
+        // jsdom has no layout → the actual-size fallback scale is 2.
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
 
         // Double click again zooms back out.
-        fireEvent.dblClick(
-            document.querySelector('.lg-zoom-pan img.lg-image')!,
-        );
-        expect(scaleEl.style.transform).toBe('scale3d(1, 1, 1)');
+        fireEvent.dblClick(image());
         expect(document.querySelector('.lg-outer')).not.toHaveClass(
             'lg-zoomed',
         );
         expect(actual).toHaveClass('lg-zoom-in');
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
     });
 
     it('keeps fixed classes on zoom in/out and follows actualSizeIcons on actual size', () => {
@@ -578,52 +657,323 @@ describe('zoom plugin', () => {
         expect(actual).not.toHaveClass('lg-actual-size');
         expect(screen.getByLabelText('Zoom in')).toHaveClass('lg-zoom-in');
 
+        tick(2000);
         fireEvent.click(actual);
         expect(actual).toHaveClass('lg-actual-size');
         expect(document.querySelector('.lg-outer')).not.toHaveClass(
             'lg-zoomed',
         );
+        tick(2000);
     });
 
-    it('steps scale from the toolbar buttons when enabled', () => {
+    it('steps scale from the toolbar buttons on springs, a zoom-out mid-flight continuing', () => {
         renderGallery({
             plugins: [Zoom],
             zoom: { showZoomInOutIcons: true, scale: 0.5 },
         });
         loadCurrent();
+        stubGeometry();
         fireEvent.click(screen.getByLabelText('Zoom in'));
-        expect(
-            document.querySelector<HTMLElement>('.lg-zoom-scale')!.style
-                .transform,
-        ).toBe('scale3d(1.5, 1.5, 1)');
+        // The first frame is the pose shown; the spring takes it on.
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        tick(100);
+        expect(scaleOf()).toBeGreaterThan(1.05);
+        expect(scaleOf()).toBeLessThan(1.5);
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(1.5, 1.5, 1)');
+
+        // A second step in, interrupted by a step out 100 ms in: the
+        // zoom-out continues from the running scale with its velocity
+        // (one more frame up) before turning, and lands a step below
+        // where it was caught.
+        fireEvent.click(screen.getByLabelText('Zoom in'));
+        tick(100);
         fireEvent.click(screen.getByLabelText('Zoom out'));
-        expect(
-            document.querySelector<HTMLElement>('.lg-zoom-scale')!.style
-                .transform,
-        ).toBe('scale3d(1, 1, 1)');
+        const caught = scaleOf();
+        expect(caught).toBeGreaterThan(1.5);
+        expect(caught).toBeLessThan(2);
+        tick(16);
+        expect(scaleOf()).toBeGreaterThan(caught);
+        tick(2000);
+        expect(scaleOf()).toBeCloseTo(caught - 0.5, 6);
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+    });
+
+    it('zooms on a spring from the double click, anchored at the click', () => {
+        renderGallery({ plugins: [Zoom] });
+        loadCurrent();
+        stubGeometry();
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+        tick(100);
+        expect(scaleOf()).toBeGreaterThan(1.1);
+        expect(scaleOf()).toBeLessThan(3.9);
+        // The pan heads for the click: the tapped point stays put.
+        expect(panOf().x).toBeLessThan(-5);
+        expect(panOf().x).toBeGreaterThan(-150);
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(4, 4, 1)');
+        expect(pan().style.transform).toBe('translate3d(-150px, -150px, 0)');
+        // No CSS transition takes part: the springs write every frame.
+        expect(pan().style.transition).toBe('');
+        expect(scaleEl().style.transition).toBe('');
+    });
+
+    it('a second double click mid-flight continues from the running pose', () => {
+        renderGallery({ plugins: [Zoom] });
+        loadCurrent();
+        stubGeometry();
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        tick(120);
+        const running = scaleOf();
+        expect(running).toBeGreaterThan(1);
+        expect(running).toBeLessThan(4);
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        // The landing state flips at once; the scale continues with the
+        // velocity it had (still growing a frame later), then turns.
+        expect(document.querySelector('.lg-outer')).not.toHaveClass(
+            'lg-zoomed',
+        );
+        expect(scaleOf()).toBeCloseTo(running, 2);
+        tick(16);
+        expect(scaleOf()).toBeGreaterThan(running);
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
+    });
+
+    it('a touch holds a toggle where it is and a tap lets it finish', () => {
+        renderGallery({ plugins: [Zoom] });
+        loadCurrent();
+        tick(350);
+        stubGeometry();
+        // Touch double-tap on the image zooms in, anchored at the tap.
+        firePointer(image(), 'pointerdown', { x: 50, y: 50, pointerId: 21 });
+        firePointer(window, 'pointerup', { x: 50, y: 50, pointerId: 21 });
+        tick(100);
+        firePointer(image(), 'pointerdown', { x: 50, y: 50, pointerId: 22 });
+        firePointer(window, 'pointerup', { x: 50, y: 50, pointerId: 22 });
+        tick(100);
+        const running = scaleOf();
+        expect(running).toBeGreaterThan(1);
+        expect(running).toBeLessThan(4);
+        // A finger down mid-flight holds the image: no frame moves it.
+        tick(400);
+        firePointer(image(), 'pointerdown', { x: 60, y: 60, pointerId: 23 });
+        const held = scaleOf();
+        tick(100);
+        expect(scaleOf()).toBe(held);
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+        // Lifted without a drag: the toggle resumes toward its target.
+        firePointer(window, 'pointerup', { x: 60, y: 60, pointerId: 23 });
+        tick(100);
+        expect(scaleOf()).toBeGreaterThan(held);
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(4, 4, 1)');
+        expect(pan().style.transform).toBe('translate3d(-150px, -150px, 0)');
+    });
+
+    it('a drag past the slop keeps the catch and pans from where the photo is', () => {
+        renderGallery({ plugins: [Zoom] });
+        loadCurrent();
+        tick(350);
+        stubGeometry();
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        tick(120);
+        firePointer(image(), 'pointerdown', { x: 300, y: 100, pointerId: 31 });
+        const held = scaleOf();
+        const heldPan = panOf();
+        // 10 px: under the slop, nothing moves yet.
+        firePointer(window, 'pointermove', { x: 310, y: 100, pointerId: 31 });
+        expect(panOf()).toEqual(heldPan);
+        // 30 px: the pan locks and starts from where the photo is,
+        // trailing the finger by the slop (15 of the 30).
+        firePointer(window, 'pointermove', { x: 330, y: 100, pointerId: 31 });
+        expect(panOf().x).toBeCloseTo(heldPan.x + 15, 6);
+        // The next 20 px move it 20.
+        firePointer(window, 'pointermove', { x: 350, y: 100, pointerId: 31 });
+        expect(panOf().x).toBeCloseTo(heldPan.x + 35, 6);
+        // The finger had the toggle's pan; the release finishes its
+        // scale to the toggle's target (4), the pan carried along (the
+        // image point under the stage centre kept) and clamped there.
+        firePointer(window, 'pointerup', { x: 350, y: 100, pointerId: 31 });
+        tick(2000);
+        expect(scaleOf()).toBeCloseTo(4, 6);
+        const ratio = 4 / held;
+        expect(panOf().x).toBeCloseTo(
+            Math.max(-600, Math.min(600, (heldPan.x + 35) * ratio)),
+            4,
+        );
+        expect(panOf().y).toBeCloseTo(
+            Math.max(-450, Math.min(450, heldPan.y * ratio)),
+            4,
+        );
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+    });
+
+    it('lets two fingers that never pinch finish a caught toggle', () => {
+        renderGallery({ plugins: [Zoom], pinchToClose: false });
+        loadCurrent();
+        tick(350);
+        stubGeometry();
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        tick(120);
+        const held = scaleOf();
+        expect(held).toBeGreaterThan(1);
+        expect(held).toBeLessThan(4);
+        // Two fingers land on the toggle and lift without pinching.
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 91 });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: 92 });
+        firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 91 });
+        firePointer(window, 'pointerup', { x: 200, y: 100, pointerId: 92 });
+        tick(2000);
+        expect(scaleOf()).toBeCloseTo(4, 6);
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+    });
+
+    it('applies a pinch once per frame from both fingers, never from a half-updated pair', () => {
+        renderGallery({ plugins: [Zoom], pinchToClose: false });
+        loadCurrent();
+        tick(350);
+        stubGeometry();
+        lockPinch(71, 72);
+        // Both fingers move apart by 20 px in one frame, 8 ms apart, the
+        // midpoint still. Each finger's pointermove arrives on its own:
+        // a frame computed per event would shift the midpoint 10 px
+        // between them, pan the image by it and read it as momentum.
+        firePointer(window, 'pointermove', { x: 80, y: 100, pointerId: 71 });
+        expect(panOf()).toEqual({ x: 0, y: 0 });
+        tick(8);
+        firePointer(window, 'pointermove', { x: 230, y: 100, pointerId: 72 });
+        expect(panOf()).toEqual({ x: 0, y: 0 });
+        tick(16);
+        // One frame: the spread 150 over the locked 110, the focal point
+        // (the midpoint, 155 right and 100 below the stage centre) held.
+        const ratio = 150 / 110;
+        expect(scaleOf()).toBeCloseTo(ratio, 6);
+        expect(panOf().x).toBeCloseTo(155 * (1 - ratio), 6);
+        expect(panOf().y).toBeCloseTo(100 * (1 - ratio), 6);
+        // The release carries no momentum from the zigzag: the image
+        // settles where the fingers left it (inside the bounds).
+        firePointer(window, 'pointerup', { x: 80, y: 100, pointerId: 71 });
+        firePointer(window, 'pointerup', { x: 230, y: 100, pointerId: 72 });
+        tick(2000);
+        expect(scaleOf()).toBeCloseTo(ratio, 6);
+        expect(panOf().x).toBeCloseTo(155 * (1 - ratio), 6);
+        expect(panOf().y).toBeCloseTo(100 * (1 - ratio), 6);
+    });
+
+    it('meets the edge wall live while pinching past the stage bounds', () => {
+        renderGallery({ plugins: [Zoom], pinchToClose: false });
+        loadCurrent();
+        tick(350);
+        stubGeometry();
+        // Lock at a 110 spread about a midpoint 400 px below the stage
+        // centre, then out to 200: the focal projection would put the
+        // image 327 px up, past the 123 px bound at that scale.
+        firePointer(pan(), 'pointerdown', { x: 100, y: 400, pointerId: 71 });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 400, pointerId: 72 });
+        firePointer(window, 'pointermove', { x: 210, y: 400, pointerId: 72 });
+        tick(16);
+        firePointer(window, 'pointermove', { x: 300, y: 400, pointerId: 72 });
+        tick(16);
+        const ratio = 200 / 110;
+        expect(scaleOf()).toBeCloseTo(ratio, 6);
+        const bound = (300 * ratio - 300) / 2;
+        const free = 400 * (1 - ratio);
+        // Live: past the bound the pan meets the edge wall, short of
+        // the free projection and short of the bound.
+        expect(panOf().y).toBeGreaterThan(free + 1);
+        expect(panOf().y).toBeLessThan(-bound - 1);
+        // The focal projection plus the midpoint's 45 px travel (one finger moved).
+        expect(panOf().x).toBeCloseTo(155 * (1 - ratio) + 45, 4);
+        // Held still before the lift (no momentum): the release settles
+        // the rest, onto the bound.
+        tick(200);
+        firePointer(window, 'pointerup', { x: 100, y: 400, pointerId: 71 });
+        firePointer(window, 'pointerup', { x: 300, y: 400, pointerId: 72 });
+        tick(2000);
+        expect(panOf().y).toBeCloseTo(-bound, 4);
+        // The focal projection plus the midpoint's 45 px travel (one finger moved).
+        expect(panOf().x).toBeCloseTo(155 * (1 - ratio) + 45, 4);
+    });
+
+    it('a pinch locks past the slop and leaves the start scale continuously', () => {
+        renderGallery({ plugins: [Zoom], pinchToClose: false });
+        loadCurrent();
+        tick(350);
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 41 });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: 42 });
+        // 4 px of spread: nothing.
+        firePointer(window, 'pointermove', { x: 204, y: 100, pointerId: 42 });
+        tick(16);
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        // 10 px: the pinch locks at the scale shown, re-based to this
+        // spread; 11 px more read as 1.1, not 1.21.
+        firePointer(window, 'pointermove', { x: 210, y: 100, pointerId: 42 });
+        tick(16);
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        firePointer(window, 'pointermove', { x: 221, y: 100, pointerId: 42 });
+        tick(16);
+        expect(scaleOf()).toBeCloseTo(1.1, 6);
+        expect(pan().style.transition).toBe('');
+        firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 41 });
+        firePointer(window, 'pointerup', { x: 221, y: 100, pointerId: 42 });
+        tick(2000);
+    });
+
+    it('a resize mid-toggle carries it on to its scale from the centre', () => {
+        renderGallery({ plugins: [Zoom] });
+        loadCurrent();
+        stubGeometry();
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        tick(150);
+        expect(panOf().x).toBeLessThan(-5);
+        act(() => {
+            window.dispatchEvent(new Event('resize'));
+        });
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(4, 4, 1)');
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+    });
+
+    it('writes the target at once with motion reduced', () => {
+        renderGallery({ plugins: [Zoom], motion: 'reduced' });
+        loadCurrent();
+        stubGeometry();
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        expect(scaleEl().style.transform).toBe('scale3d(4, 4, 1)');
+        expect(pan().style.transform).toBe('translate3d(-150px, -150px, 0)');
+        fireEvent.dblClick(image(), { clientX: 50, clientY: 50 });
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        expect(document.querySelector('.lg-outer')).not.toHaveClass(
+            'lg-zoomed',
+        );
     });
 
     it('does not leak a tap into a phantom pinch (pointer ledger)', () => {
         renderGallery({ plugins: [Zoom] });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
 
         // A plain tap on the (unzoomed) slide: down + up, no gesture.
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 11 });
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 11 });
         firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 11 });
 
         // Next single finger must NOT read as a second pinch pointer.
-        firePointer(pan, 'pointerdown', { x: 200, y: 100, pointerId: 12 });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: 12 });
         firePointer(window, 'pointermove', {
             x: 260,
             y: 160,
             pointerId: 12,
         });
+        tick(16);
         // A leaked tap pointer would misroute this into a pinch and
         // scale the slide; the rendered rest transform must not change.
-        expect(scaleEl.style.transform).toBe('scale3d(1, 1, 1)');
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
         firePointer(window, 'pointerup', { x: 260, y: 160, pointerId: 12 });
     });
 
@@ -631,29 +981,73 @@ describe('zoom plugin', () => {
         renderGallery({ plugins: [Zoom] });
         loadCurrent();
         tick(350);
-        const img = document.querySelector<HTMLElement>(
-            '.lg-zoom-pan img.lg-image',
-        )!;
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
 
         // Touch double-tap on the image zooms in (fallback scale 2).
-        firePointer(img, 'pointerdown', { x: 50, y: 50, pointerId: 21 });
+        firePointer(image(), 'pointerdown', { x: 50, y: 50, pointerId: 21 });
         firePointer(window, 'pointerup', { x: 50, y: 50, pointerId: 21 });
         tick(100);
-        firePointer(img, 'pointerdown', { x: 50, y: 50, pointerId: 22 });
+        firePointer(image(), 'pointerdown', { x: 50, y: 50, pointerId: 22 });
         firePointer(window, 'pointerup', { x: 50, y: 50, pointerId: 22 });
-        expect(scaleEl.style.transform).toBe('scale3d(2, 2, 1)');
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
 
         // The next single finger pans — a leaked tap pointer would
         // misroute this into a pinch and change the scale.
-        firePointer(img, 'pointerdown', { x: 60, y: 60, pointerId: 23 });
+        firePointer(image(), 'pointerdown', { x: 60, y: 60, pointerId: 23 });
         firePointer(window, 'pointermove', {
             x: 120,
             y: 120,
             pointerId: 23,
         });
-        expect(scaleEl.style.transform).toBe('scale3d(2, 2, 1)');
+        tick(16);
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
         firePointer(window, 'pointerup', { x: 120, y: 120, pointerId: 23 });
+        tick(2000);
+    });
+
+    it('pans instead of toggling when a tap is followed by a pan', () => {
+        renderGallery({ plugins: [Zoom] });
+        loadCurrent();
+        tick(350);
+
+        // The toggle waits for the second tap's lift: the finger may
+        // still pan.
+        firePointer(image(), 'pointerdown', { x: 50, y: 50, pointerId: 31 });
+        firePointer(window, 'pointerup', { x: 50, y: 50, pointerId: 31 });
+        tick(100);
+        firePointer(image(), 'pointerdown', { x: 50, y: 50, pointerId: 32 });
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        firePointer(window, 'pointerup', { x: 50, y: 50, pointerId: 32 });
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
+
+        // A tap (one that stops a glide, say), then a finger landing on
+        // the same spot 120 ms later that pans: a pan, not a double tap,
+        // and never a swipe.
+        firePointer(image(), 'pointerdown', { x: 60, y: 60, pointerId: 33 });
+        firePointer(window, 'pointerup', { x: 60, y: 60, pointerId: 33 });
+        tick(120);
+        firePointer(image(), 'pointerdown', { x: 60, y: 60, pointerId: 34 });
+        firePointer(window, 'pointermove', { x: 120, y: 60, pointerId: 34 });
+        firePointer(window, 'pointerup', { x: 120, y: 60, pointerId: 34 });
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-zoomed');
+        expect(counterText()).toBe('1');
+
+        // A finger that panned, then a tap 120 ms after it lifts: the
+        // pan was no tap. Nor is a tap 100 px away from the last one.
+        firePointer(image(), 'pointerdown', { x: 60, y: 60, pointerId: 35 });
+        firePointer(window, 'pointermove', { x: 100, y: 60, pointerId: 35 });
+        firePointer(window, 'pointerup', { x: 100, y: 60, pointerId: 35 });
+        tick(120);
+        firePointer(image(), 'pointerdown', { x: 100, y: 60, pointerId: 36 });
+        firePointer(window, 'pointerup', { x: 100, y: 60, pointerId: 36 });
+        tick(120);
+        firePointer(image(), 'pointerdown', { x: 200, y: 60, pointerId: 37 });
+        firePointer(window, 'pointerup', { x: 200, y: 60, pointerId: 37 });
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
     });
 
     it('snaps a pinch release into [1, actual size] despite infiniteZoom', () => {
@@ -662,40 +1056,37 @@ describe('zoom plugin', () => {
         renderGallery({ plugins: [Zoom], pinchToClose: false });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
 
         // Pinch far beyond the actual-size scale (jsdom fallback max: 2).
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 41 });
-        firePointer(pan, 'pointerdown', { x: 200, y: 100, pointerId: 42 });
+        lockPinch(41, 42);
         firePointer(window, 'pointermove', {
             x: 500,
             y: 100,
             pointerId: 42,
         });
+        tick(16);
         firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 41 });
         // 2.x pinch touchend rule: release lands on actual size even with
         // the infiniteZoom default (the spring settles it).
         tick(2000);
-        expect(scaleEl.style.transform).toBe('scale3d(2, 2, 1)');
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
         firePointer(window, 'pointerup', { x: 500, y: 100, pointerId: 42 });
 
         // Reset to the unzoomed state, then pinch inwards below fit and
         // release: back to scale 1. Starting from scale 1 exercises the
         // commit-equals-previous-state path (React must still write).
-        fireEvent.dblClick(
-            document.querySelector('.lg-zoom-pan img.lg-image')!,
-        );
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 43 });
-        firePointer(pan, 'pointerdown', { x: 300, y: 100, pointerId: 44 });
+        fireEvent.dblClick(image());
+        tick(2000);
+        lockPinch(43, 44);
         firePointer(window, 'pointermove', {
             x: 140,
             y: 100,
             pointerId: 44,
         });
+        tick(16);
         firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 43 });
         tick(2000);
-        expect(scaleEl.style.transform).toBe('scale3d(1, 1, 1)');
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
         firePointer(window, 'pointerup', { x: 140, y: 100, pointerId: 44 });
     });
 
@@ -707,13 +1098,10 @@ describe('zoom plugin', () => {
         });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
 
         // Pinch far beyond the cap (jsdom fallback max: 2) and release —
         // the spring starts gliding the scale back down to the cap.
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 81 });
-        firePointer(pan, 'pointerdown', { x: 200, y: 100, pointerId: 82 });
+        lockPinch(81, 82);
         firePointer(window, 'pointermove', {
             x: 500,
             y: 100,
@@ -724,90 +1112,99 @@ describe('zoom plugin', () => {
 
         // A few frames in: mid-glide, still above the cap.
         tick(48);
-        const midGlide = parseFloat(
-            /scale3d\(([\d.]+)/.exec(scaleEl.style.transform)![1]!,
-        );
-        expect(midGlide).toBeGreaterThan(2);
+        expect(scaleOf()).toBeGreaterThan(2);
 
         // Tap: pointerdown grabs the glide (kills the spring); the
         // no-move release must settle the scale back into [1, cap] —
         // pre-fix it committed the stranded mid-glide value.
-        firePointer(pan, 'pointerdown', { x: 150, y: 100, pointerId: 83 });
+        firePointer(pan(), 'pointerdown', { x: 150, y: 100, pointerId: 83 });
         firePointer(window, 'pointerup', { x: 150, y: 100, pointerId: 83 });
         tick(2000);
-        expect(scaleEl.style.transform).toBe('scale3d(2, 2, 1)');
+        expect(scaleEl().style.transform).toBe('scale3d(2, 2, 1)');
     });
 
     it('pans with the pinch midpoint (fused zoom-and-pan)', () => {
         renderGallery({ plugins: [Zoom], pinchToClose: false });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
 
-        // Two fingers 100 apart; move BOTH +60px right, spread unchanged:
-        // scale stays 1, the image follows the midpoint 1:1.
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 61 });
-        firePointer(pan, 'pointerdown', { x: 200, y: 100, pointerId: 62 });
+        // Two fingers 100 apart, the pinch locked at a spread of 200
+        // (re-based there: scale 1, the midpoint at 200). Then move
+        // BOTH +60 px right, spread unchanged: scale stays 1, the image
+        // follows the midpoint 1:1.
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 61 });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: 62 });
+        firePointer(window, 'pointermove', { x: 300, y: 100, pointerId: 62 });
+        tick(16);
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
         firePointer(window, 'pointermove', {
             x: 160,
             y: 100,
             pointerId: 61,
         });
+        tick(16);
         firePointer(window, 'pointermove', {
-            x: 260,
+            x: 360,
             y: 100,
             pointerId: 62,
         });
-        expect(pan.style.transform).toBe('translate3d(60px, 0px, 0)');
+        tick(16);
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        expect(pan().style.transform).toBe('translate3d(60px, 0px, 0)');
 
         // Release: same-tick samples read zero velocity (windowed guard),
         // and scale 1 clamps the pan back to center on the spring.
         firePointer(window, 'pointerup', { x: 160, y: 100, pointerId: 61 });
         tick(2000);
-        expect(pan.style.transform).toBe('translate3d(0px, 0px, 0)');
-        firePointer(window, 'pointerup', { x: 260, y: 100, pointerId: 62 });
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
+        firePointer(window, 'pointerup', { x: 360, y: 100, pointerId: 62 });
     });
 
     it('re-baselines the pinch when a pair finger lifts under a third', () => {
         renderGallery({ plugins: [Zoom], pinchToClose: false });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
 
-        // Pinch 61+62: spread 100 → 160 (scale 1.6), midpoint 150 → 180.
-        // pan = startMid·(1−1.6) + travel = (−90, −60) + (30, 0).
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 61 });
-        firePointer(pan, 'pointerdown', { x: 200, y: 100, pointerId: 62 });
+        // Pinch 61+62 locked at a spread of 200 (midpoint 200): spread
+        // 200 → 320 (scale 1.6), midpoint 200 → 260.
+        // pan = startMid·(1−1.6) + travel = (−120, −60) + (60, 0).
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 61 });
+        firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: 62 });
+        firePointer(window, 'pointermove', { x: 300, y: 100, pointerId: 62 });
+        tick(16);
         firePointer(window, 'pointermove', {
-            x: 260,
+            x: 420,
             y: 100,
             pointerId: 62,
         });
-        expect(pan.style.transform).toBe('translate3d(-60px, -60px, 0)');
+        tick(16);
+        expect(pan().style.transform).toBe('translate3d(-60px, -60px, 0)');
 
         // A third finger rests, then pair finger 61 lifts: the pinch
         // must re-baseline onto 62+63 (old code silently re-paired to
         // map order and leapt the midpoint by ~185px).
-        firePointer(pan, 'pointerdown', { x: 400, y: 100, pointerId: 63 });
+        firePointer(pan(), 'pointerdown', { x: 560, y: 100, pointerId: 63 });
         firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 61 });
-        expect(pan.style.transform).toBe('translate3d(-60px, -60px, 0)');
+        expect(pan().style.transform).toBe('translate3d(-60px, -60px, 0)');
 
         // Move BOTH remaining fingers +10px, spread unchanged: scale
         // stays 1.6 and the pan follows the midpoint exactly 1:1.
         firePointer(window, 'pointermove', {
-            x: 270,
+            x: 430,
             y: 100,
             pointerId: 62,
         });
+        tick(16);
         firePointer(window, 'pointermove', {
-            x: 410,
+            x: 570,
             y: 100,
             pointerId: 63,
         });
-        expect(pan.style.transform).toBe('translate3d(-50px, -60px, 0)');
+        tick(16);
+        expect(pan().style.transform).toBe('translate3d(-50px, -60px, 0)');
 
-        firePointer(window, 'pointerup', { x: 270, y: 100, pointerId: 62 });
-        firePointer(window, 'pointerup', { x: 410, y: 100, pointerId: 63 });
+        firePointer(window, 'pointerup', { x: 430, y: 100, pointerId: 62 });
+        firePointer(window, 'pointerup', { x: 570, y: 100, pointerId: 63 });
         tick(2000);
     });
 
@@ -816,98 +1213,199 @@ describe('zoom plugin', () => {
         renderGallery({ plugins: [Zoom], onClose });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
 
-        // Squeeze from fit: distance 200 → 40 (scale 0.2), release.
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 51 });
-        firePointer(pan, 'pointerdown', { x: 300, y: 100, pointerId: 52 });
+        // Squeeze from fit: the pinch locked at a spread of 110, then
+        // to 40 (scale 0.36), release.
+        lockPinch(51, 52);
         firePointer(window, 'pointermove', {
             x: 140,
             y: 100,
             pointerId: 52,
         });
+        tick(16);
         firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 51 });
         tick(1000);
         expect(onClose).toHaveBeenCalled();
         firePointer(window, 'pointerup', { x: 140, y: 100, pointerId: 52 });
     });
 
-    it('disables transitions during a pinch and settles on release', () => {
-        renderGallery({ plugins: [Zoom] });
+    it('closes from the pinched pose, the slide taking the scale over', () => {
+        function Closable() {
+            const [open, setOpen] = useState(true);
+            return (
+                <LightGallery
+                    slides={slides}
+                    open={open}
+                    onClose={() => setOpen(false)}
+                    plugins={[Zoom]}
+                />
+            );
+        }
+        render(<Closable />);
+        tick(450);
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
+        // The pinch locked at a spread of 190, then squeezed to 152: 0.8.
+        firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 51 });
+        firePointer(pan(), 'pointerdown', { x: 300, y: 100, pointerId: 52 });
+        firePointer(window, 'pointermove', { x: 290, y: 100, pointerId: 52 });
+        tick(16);
+        firePointer(window, 'pointermove', { x: 252, y: 100, pointerId: 52 });
+        tick(16);
+        expect(scaleOf()).toBeCloseTo(0.8, 6);
+        const heldPan = panOf();
 
-        firePointer(pan, 'pointerdown', { x: 100, y: 100, pointerId: 31 });
-        firePointer(pan, 'pointerdown', { x: 200, y: 100, pointerId: 32 });
-        // Live pinch tracks 1:1 — no easing between finger positions.
-        expect(pan.style.transition).toBe('none');
-        expect(scaleEl.style.transition).toBe('none');
-
-        firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 31 });
-        // The release spring drives frames directly — still no easing.
-        expect(scaleEl.style.transition).toBe('none');
-        // Once settled, the button-zoom transition is restored.
-        tick(2000);
-        expect(scaleEl.style.transition).toBe(
-            'transform 0.3s cubic-bezier(0, 0, 0.25, 1)',
+        // The release closes from there: the slide takes the pose over
+        // in the same frame the zoom wrappers are stripped, and the
+        // flight shrinks on from it (no snap back to fit first).
+        firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 51 });
+        const slide = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        const pose =
+            /^translate3d\(([-\d.e]+)px, ([-\d.e]+)px, 0\) scale3d\(([-\d.e]+), ([-\d.e]+), 1\)$/.exec(
+                slide.style.transform,
+            )!;
+        expect(pose).not.toBeNull();
+        expect(parseFloat(pose[3]!)).toBeCloseTo(0.8, 6);
+        expect(parseFloat(pose[1]!)).toBeCloseTo(heldPan.x, 6);
+        expect(parseFloat(pose[2]!)).toBeCloseTo(heldPan.y, 6);
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
+        expect(document.querySelector('.lg-outer')).toHaveClass('lg-dragging');
+        tick(100);
+        const later = parseFloat(
+            /scale3d\(([-\d.e]+)/.exec(slide.style.transform)![1]!,
         );
-        firePointer(window, 'pointerup', { x: 200, y: 100, pointerId: 32 });
+        expect(later).toBeLessThan(0.8);
+        expect(later).toBeGreaterThan(0.5);
+        firePointer(window, 'pointerup', { x: 252, y: 100, pointerId: 52 });
+        tick(3000);
+    });
+
+    it('pinches once the first slide has landed, before its photo loads', () => {
+        // The origin open: the stage is 1200 × 800, the thumbnail 100 ×
+        // 80 at (10, 10), so the first slide flies its dummy image and
+        // the photo is appended at the landing.
+        const rectSpy = vi
+            .spyOn(Element.prototype, 'getBoundingClientRect')
+            .mockImplementation(function (this: Element) {
+                const stage =
+                    this.classList.contains('lg-outer') ||
+                    this.classList.contains('lg-content');
+                const [left, top, width, height] = stage
+                    ? [0, 0, 1200, 800]
+                    : [10, 10, 100, 80];
+                return {
+                    left,
+                    top,
+                    width,
+                    height,
+                    right: left + width,
+                    bottom: top + height,
+                    x: left,
+                    y: top,
+                    toJSON: () => ({}),
+                } as DOMRect;
+            });
+        try {
+            render(
+                <LightGallery plugins={[Zoom]} startAnimationDuration={400}>
+                    {slides.map((item) => (
+                        <LightGalleryItem
+                            key={item.src}
+                            item={{ ...item, lgSize: '1600-1200' }}
+                            href={item.src}
+                            data-testid={`trigger-${item.alt}`}
+                        >
+                            <img src={item.thumb} alt={`${item.alt} thumb`} />
+                        </LightGalleryItem>
+                    ))}
+                </LightGallery>,
+            );
+            fireEvent.click(screen.getByTestId('trigger-a'));
+            tick(20);
+            // In the air: the dummy flies alone, two fingers do nothing.
+            expect(document.querySelector('.lg-dummy-img')).not.toBeNull();
+            expect(document.querySelector('img.lg-image')).toBeNull();
+            firePointer(pan(), 'pointerdown', { x: 100, y: 100, pointerId: 1 });
+            firePointer(pan(), 'pointerdown', { x: 200, y: 100, pointerId: 2 });
+            firePointer(window, 'pointermove', {
+                x: 300,
+                y: 100,
+                pointerId: 2,
+            });
+            tick(16);
+            expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+            firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 1 });
+            firePointer(window, 'pointerup', { x: 300, y: 100, pointerId: 2 });
+            // Landed: the photo is in the slide, unloaded (no box); the
+            // dummy has the fitted box the photo takes on load.
+            tick(1500);
+            const img = document.querySelector<HTMLElement>('img.lg-image')!;
+            expect(img).not.toBeNull();
+            const dummy = document.querySelector<HTMLElement>('.lg-dummy-img')!;
+            Object.defineProperty(dummy, 'offsetWidth', { value: 400 });
+            Object.defineProperty(dummy, 'offsetHeight', { value: 300 });
+            const slide = img.closest<HTMLElement>('.lg-item')!;
+            Object.defineProperty(slide, 'offsetWidth', { value: 400 });
+            Object.defineProperty(slide, 'offsetHeight', { value: 300 });
+            tick(350);
+            // A pinch locked at a spread of 110, out to 165: 1.5 on the
+            // wrapper (the dummy inside scales along).
+            lockPinch(3, 4);
+            firePointer(window, 'pointermove', {
+                x: 265,
+                y: 100,
+                pointerId: 4,
+            });
+            tick(16);
+            expect(scaleOf()).toBeCloseTo(1.5, 6);
+            // The release clamps the pan against the dummy's box (±100 ×
+            // ±75 at 1.5), not the empty photo's (0).
+            firePointer(window, 'pointerup', { x: 100, y: 100, pointerId: 3 });
+            firePointer(window, 'pointerup', { x: 265, y: 100, pointerId: 4 });
+            tick(2000);
+            expect(scaleOf()).toBeCloseTo(1.5, 6);
+            expect(panOf()).toEqual({ x: 100, y: 75 });
+            // The load changes nothing.
+            fireEvent.load(img);
+            tick(1000);
+            expect(scaleOf()).toBeCloseTo(1.5, 6);
+            expect(panOf()).toEqual({ x: 100, y: 75 });
+        } finally {
+            rectSpy.mockRestore();
+        }
     });
 
     it('projects a zoomed-pan release with 2.x momentum, clamped to bounds', () => {
         renderGallery({ plugins: [Zoom] });
         loadCurrent();
         tick(350);
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
-        const img = document.querySelector<HTMLElement>(
-            '.lg-zoom-pan img.lg-image',
-        )!;
-        // jsdom has no layout: stub the metrics the pan bounds derive
-        // from. Image fitted at 400x300, natural 1600 → actual-size scale
-        // 4; at that scale the pan bounds are ±600 x, ±450 y.
-        Object.defineProperty(img, 'offsetWidth', { value: 400 });
-        Object.defineProperty(img, 'offsetHeight', { value: 300 });
-        Object.defineProperty(img, 'naturalWidth', { value: 1600 });
-        const slide = img.closest<HTMLElement>('.lg-item')!;
-        Object.defineProperty(slide, 'offsetWidth', { value: 400 });
-        Object.defineProperty(slide, 'offsetHeight', { value: 300 });
+        stubGeometry();
 
-        fireEvent.dblClick(img);
-        expect(
-            document.querySelector<HTMLElement>('.lg-zoom-scale')!.style
-                .transform,
-        ).toBe('scale3d(4, 4, 1)');
+        fireEvent.dblClick(image());
+        tick(2000);
+        expect(scaleEl().style.transform).toBe('scale3d(4, 4, 1)');
 
-        const panX = () =>
-            parseFloat(
-                pan.style.transform.match(/translate3d\((-?[\d.]+)px/)![1]!,
-            );
-
-        // 100px drag over 100ms (1 px/ms release): the spring glides the
-        // pan to current + project(v) = -100 - 199 = -299, inside bounds.
-        firePointer(pan, 'pointerdown', { x: 300, y: 100, pointerId: 51 });
+        // 100px drag over 100ms (1 px/ms release), 85 once the slop is
+        // taken: the spring glides the pan to current + project(v) =
+        // -85 - 199 = -284, inside bounds.
+        firePointer(pan(), 'pointerdown', { x: 300, y: 100, pointerId: 51 });
         tick(100);
         firePointer(window, 'pointermove', { x: 200, y: 100, pointerId: 51 });
         firePointer(window, 'pointerup', { x: 200, y: 100, pointerId: 51 });
-        // Spring in flight: transitions stand down.
-        expect(pan.style.transition).toBe('none');
         tick(2000);
-        expect(panX()).toBeCloseTo(-299, 0);
-        // Settled: the button-zoom transition is restored.
-        expect(pan.style.transition).toBe(
-            'transform 0.3s cubic-bezier(0, 0, 0.25, 1)',
-        );
+        expect(panOf().x).toBeCloseTo(-284, 0);
 
-        // A flick (100px in 20ms, 5 px/ms): projection -399 - 995 clamps
+        // A flick (100px in 20ms, 5 px/ms): projection -369 - 995 clamps
         // into the -600 bound; the spring bounces softly against it.
-        firePointer(pan, 'pointerdown', { x: 300, y: 100, pointerId: 52 });
+        firePointer(pan(), 'pointerdown', { x: 300, y: 100, pointerId: 52 });
         tick(20);
         firePointer(window, 'pointermove', { x: 200, y: 100, pointerId: 52 });
         firePointer(window, 'pointerup', { x: 200, y: 100, pointerId: 52 });
         tick(3000);
-        expect(panX()).toBeCloseTo(-600, 0);
+        expect(panOf().x).toBeCloseTo(-600, 0);
     });
 
     it('suppresses swipe navigation while zoomed and resets on slide change', () => {
@@ -930,7 +1428,9 @@ describe('zoom plugin', () => {
         );
         expect(counterText()).toBe('2');
 
-        // And swipe works again after the reset.
+        // And swipe works again after the reset, once the press's flight
+        // has rested (a drag is refused while a navigation is in flight).
+        tick(700);
         const next = document.querySelector('.lg-item.lg-current')!;
         fireEvent.load(screen.getByAltText('b'));
         firePointer(next, 'pointerdown', { x: 300, y: 100 });
@@ -956,18 +1456,14 @@ describe('zoom plugin', () => {
         render(<Closable />);
         tick(450);
         zoomIn();
-        const pan = document.querySelector<HTMLElement>('.lg-zoom-pan')!;
-        const scaleEl = document.querySelector<HTMLElement>('.lg-zoom-scale')!;
-        expect(scaleEl.style.transform).not.toBe('scale3d(1, 1, 1)');
+        tick(2000);
+        expect(scaleEl().style.transform).not.toBe('scale3d(1, 1, 1)');
 
         // Vanilla parity: the close flight shrinks the slide item, so the
-        // zoom wrappers must be at identity in its first frame — with no
-        // transition composing with the flight.
+        // zoom wrappers must be at identity in its first frame.
         fireEvent.click(screen.getByLabelText('Close gallery'));
-        expect(scaleEl.style.transform).toBe('scale3d(1, 1, 1)');
-        expect(pan.style.transform).toBe('translate3d(0px, 0px, 0)');
-        expect(scaleEl.style.transition).toBe('none');
-        expect(pan.style.transition).toBe('none');
+        expect(scaleEl().style.transform).toBe('scale3d(1, 1, 1)');
+        expect(pan().style.transform).toBe('translate3d(0px, 0px, 0)');
         expect(document.querySelector('.lg-outer')).not.toHaveClass(
             'lg-zoomed',
         );

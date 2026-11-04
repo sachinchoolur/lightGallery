@@ -5,7 +5,6 @@ import {
     useGalleryInternal,
     useGallerySettings,
     useGallerySlots,
-    useGalleryState,
 } from './context';
 import type { GalleryItem } from './types';
 
@@ -38,19 +37,17 @@ function hasCaption(item: GalleryItem | undefined): boolean {
 }
 
 /** The shared caption bar (`.lg-sub-html`) for 'bar' and 'outer' positions. */
-export function Caption(): ReactElement {
-    const state = useGalleryState();
+export function Caption({ index }: { index: number }): ReactElement {
     const internal = useGalleryInternal();
     const settings = useGallerySettings();
     const slots = useGallerySlots();
-    const item = internal.items[state.currentIndex];
+    const item = internal.items[index];
 
     // 2.x afterAppendSubHtml: fired whenever the caption is (re)written.
-    const currentIndex = state.currentIndex;
     useEffect(() => {
-        internal.emit('onAfterAppendSubHtml', { index: currentIndex });
+        internal.emit('onAfterAppendSubHtml', { index });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentIndex]);
+    }, [index]);
     const empty = !slots.caption && !hasCaption(item);
     // The announcer (when active) voices caption changes; a second live
     // region here would double-announce every slide.
@@ -62,9 +59,7 @@ export function Caption(): ReactElement {
             className={cx('lg-sub-html', empty && 'lg-empty-html')}
             {...a11yProps}
         >
-            {item && !empty && (
-                <CaptionContent item={item} index={state.currentIndex} />
-            )}
+            {item && !empty && <CaptionContent item={item} index={index} />}
         </div>
     );
 }

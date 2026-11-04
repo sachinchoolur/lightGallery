@@ -16,7 +16,9 @@ const slides: GalleryItem[] = [
 const BACKDROP = 300;
 // A close with no trigger to fly back to shrinks to the centre for
 // startAnimationDuration (400) and hides once that or the backdrop is done.
-const CLOSE_EXIT = Math.max(400, BACKDROP) + 100;
+// The chrome leaves first (142 ms on the snap spring), then the flight.
+const CHROME_EXIT = 142;
+const CLOSE_EXIT = CHROME_EXIT + Math.max(400, BACKDROP) + 100;
 const SLIDE_SETTLE = 400 + 100 + 50;
 
 function tick(ms: number) {
@@ -89,6 +91,44 @@ describe('open/close lifecycle (controlled)', () => {
         expect(outer).toHaveClass('lg-visible');
     });
 
+    it('publishes the chrome clock, flips the chrome together, and lets it leave before the close flight', () => {
+        const onClose = vi.fn();
+        render(<Harness onClose={onClose} />);
+        const outer = document.querySelector<HTMLElement>('.lg-outer')!;
+        const container = document.querySelector('.lg-container')!;
+        // The stylesheet's clock: the snap spring, the entrance after the
+        // photo, the shared exit.
+        expect(outer.style.getPropertyValue('--lg-chrome-duration')).toBe(
+            '237ms',
+        );
+        expect(outer.style.getPropertyValue('--lg-chrome-out')).toBe('142ms');
+        expect(outer.style.getPropertyValue('--lg-chrome-in')).toMatch(/\d+ms/);
+        expect(outer.style.getPropertyValue('--lg-chrome-easing')).not.toBe('');
+        // One clock: the toolbar, arrows, strip and caption flip together.
+        expect(outer).not.toHaveClass('lg-components-open');
+        tick(10);
+        expect(container).toHaveClass('lg-show-in');
+        expect(outer).toHaveClass('lg-components-open');
+        tick(BACKDROP + 100);
+        expect(outer).toHaveClass('lg-visible');
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+        // At once: the chrome's exit; the photo and backdrop still in place.
+        expect(outer).toHaveClass('lg-closing');
+        expect(outer).not.toHaveClass('lg-components-open');
+        expect(container).not.toHaveClass('lg-show-in');
+        expect(outer).toHaveClass('lg-visible');
+        expect(document.querySelector('.lg-backdrop')).toHaveClass('in');
+        expect(outer).not.toHaveClass('lg-close-to-center');
+        tick(CHROME_EXIT);
+        // Then the flight: the photo shrinks, the backdrop fades.
+        expect(outer).toHaveClass('lg-close-to-center');
+        expect(outer).not.toHaveClass('lg-visible');
+        expect(document.querySelector('.lg-backdrop')).not.toHaveClass('in');
+        tick(CLOSE_EXIT);
+        expect(document.querySelector('.lg-container.lg-show')).toBeNull();
+    });
+
     it('fires init and the open lifecycle callbacks in order', () => {
         const calls: string[] = [];
         render(
@@ -126,9 +166,9 @@ describe('open/close lifecycle (controlled)', () => {
         expect(container).toBeInTheDocument();
         expect(container).toHaveClass('lg-show', 'lg-inline');
         // Opens at the bound index.
-        expect(
-            document.querySelector('.lg-counter-current')?.textContent,
-        ).toBe('2');
+        expect(document.querySelector('.lg-counter-current')?.textContent).toBe(
+            '2',
+        );
         // No body scroll-lock/classes in inline mode.
         expect(document.documentElement).not.toHaveClass('lg-on');
     });
@@ -260,7 +300,7 @@ describe('body state', () => {
 });
 
 describe('navigation and transitions', () => {
-    it('navigates with the transition class timeline and fires callbacks once', () => {
+    it('navigates on the position flight and fires callbacks once', () => {
         const before = vi.fn();
         const after = vi.fn();
         render(<Harness onBeforeSlide={before} onAfterSlide={after} />);
@@ -269,6 +309,9 @@ describe('navigation and transitions', () => {
         fireEvent.load(screen.getByAltText('a'));
 
         fireEvent.click(screen.getByLabelText('Next slide'));
+        // A press flies the slides on the position engine: the index
+        // commits at the flight's midpoint, a few frames in.
+        tick(150);
         expect(before).toHaveBeenCalledTimes(1);
         expect(before).toHaveBeenCalledWith({
             index: 1,
@@ -278,20 +321,20 @@ describe('navigation and transitions', () => {
         });
         expect(after).not.toHaveBeenCalled();
 
-        // Repositioning window: old slide keeps lg-current, outer no-trans.
+        // Mid-flight: the classes have landed under the inline transforms
+        // (the touch commit path), the outer is in its gesture state.
         const outer = document.querySelector('.lg-outer');
-        expect(outer).toHaveClass('lg-no-trans');
+        expect(outer).toHaveClass('lg-dragging');
         const items = document.querySelectorAll('.lg-item');
-        expect(items[0]).toHaveClass('lg-current');
-        expect(items[1]).toHaveClass('lg-next-slide');
-
-        tick(50);
         expect(items[1]).toHaveClass('lg-current');
         expect(items[0]).toHaveClass('lg-prev-slide');
         expect(items[0]).not.toHaveClass('lg-current');
-        expect(outer).not.toHaveClass('lg-no-trans');
+        expect((items[1] as HTMLElement).style.transform).not.toBe('');
 
+        // At rest the inline writes are gone and afterSlide has fired once.
         tick(SLIDE_SETTLE);
+        expect(outer).not.toHaveClass('lg-dragging');
+        expect((items[1] as HTMLElement).style.transform).toBe('');
         expect(after).toHaveBeenCalledTimes(1);
         expect(after).toHaveBeenCalledWith({
             index: 1,
@@ -310,26 +353,26 @@ describe('navigation and transitions', () => {
         fireEvent.click(screen.getByLabelText('Next slide'));
         fireEvent.click(screen.getByLabelText('Next slide'));
         tick(SLIDE_SETTLE + 50);
-        expect(
-            document.querySelector('.lg-counter-current')?.textContent,
-        ).toBe('2');
+        expect(document.querySelector('.lg-counter-current')?.textContent).toBe(
+            '2',
+        );
     });
 
     it('updates the counter and loops past the last slide', () => {
         render(<Harness />);
         openSettled();
-        expect(
-            document.querySelector('.lg-counter-current')?.textContent,
-        ).toBe('1');
+        expect(document.querySelector('.lg-counter-current')?.textContent).toBe(
+            '1',
+        );
         expect(document.querySelector('.lg-counter-all')?.textContent).toBe(
             '5',
         );
 
         fireEvent.click(screen.getByLabelText('Previous slide'));
         tick(SLIDE_SETTLE + 50);
-        expect(
-            document.querySelector('.lg-counter-current')?.textContent,
-        ).toBe('5');
+        expect(document.querySelector('.lg-counter-current')?.textContent).toBe(
+            '5',
+        );
     });
 
     it('bounces at the end without loop instead of wrapping', () => {
@@ -338,12 +381,21 @@ describe('navigation and transitions', () => {
 
         fireEvent.click(screen.getByLabelText('Next slide'));
         const outer = document.querySelector('.lg-outer');
-        expect(outer).toHaveClass('lg-right-end');
-        expect(
-            document.querySelector('.lg-counter-current')?.textContent,
-        ).toBe('5');
-        tick(400);
-        expect(outer).not.toHaveClass('lg-right-end');
+        const current = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        // The bump is a spring impulse on the current slide: it moves
+        // toward the next side (leftward) and nothing wraps.
+        tick(32);
+        expect(outer).toHaveClass('lg-dragging');
+        expect(current.style.transform).toMatch(/translate3d\(-\d/);
+        expect(document.querySelector('.lg-counter-current')?.textContent).toBe(
+            '5',
+        );
+        // At rest the inline transform is gone and transitions are back.
+        tick(1500);
+        expect(current.style.transform).toBe('');
+        expect(outer).not.toHaveClass('lg-dragging');
     });
 
     it('disables the end controls with hideControlOnEnd', () => {
@@ -395,9 +447,9 @@ describe('image loading', () => {
         expect(
             screen.getByText('Oops... Failed to load content...'),
         ).toHaveClass('lg-error-msg');
-        expect(
-            document.querySelector('.lg-item.lg-current'),
-        ).toHaveClass('lg-complete');
+        expect(document.querySelector('.lg-item.lg-current')).toHaveClass(
+            'lg-complete',
+        );
     });
 });
 
@@ -495,9 +547,7 @@ describe('captions', () => {
     it('renders ReactNode captions in the caption bar', () => {
         render(<Harness />);
         openSettled();
-        const subHtml = document.querySelector(
-            '.lg-components .lg-sub-html',
-        );
+        const subHtml = document.querySelector('.lg-components .lg-sub-html');
         expect(subHtml).toBeInTheDocument();
         expect(subHtml).not.toHaveClass('lg-empty-html');
         expect(screen.getByText('Caption A')).toBeInTheDocument();
@@ -532,12 +582,18 @@ describe('captions', () => {
         expect(
             document.querySelector('.lg-item .lg-sub-html'),
         ).toHaveTextContent('slot caption 0');
-        expect(document.querySelector('.lg-components .lg-sub-html')).toBeNull();
+        expect(
+            document.querySelector('.lg-components .lg-sub-html'),
+        ).toBeNull();
     });
 });
 
 describe('controlled index', () => {
-    function IndexHarness({ onIndexChange }: { onIndexChange: (i: number) => void }) {
+    function IndexHarness({
+        onIndexChange,
+    }: {
+        onIndexChange: (i: number) => void;
+    }) {
         const [index, setIndex] = useState(0);
         return (
             <LightGallery
@@ -560,11 +616,14 @@ describe('controlled index', () => {
         fireEvent.load(screen.getByAltText('a'));
 
         fireEvent.click(screen.getByLabelText('Next slide'));
+        // A press flies the slides on the position engine: the index
+        // commits at the flight's midpoint, a few frames in.
+        tick(150);
         expect(onIndexChange).toHaveBeenCalledWith(1);
         tick(SLIDE_SETTLE + 50);
-        expect(
-            document.querySelector('.lg-counter-current')?.textContent,
-        ).toBe('2');
+        expect(document.querySelector('.lg-counter-current')?.textContent).toBe(
+            '2',
+        );
     });
 });
 
