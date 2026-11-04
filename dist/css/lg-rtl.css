@@ -10,17 +10,20 @@
 .lg-container[dir=rtl] .lg-next.lg-icon-custom svg {
   transform: scaleX(-1);
 }
-.lg-container[dir=rtl].lg-show-in .lg-hide-items .lg-prev {
-  transform: translate3d(10px, 0, 0);
+.lg-container[dir=rtl] .lg-outer:not(.lg-motion-reduced) .lg-prev.lg-icon-custom:active svg,
+.lg-container[dir=rtl] .lg-outer:not(.lg-motion-reduced) .lg-next.lg-icon-custom:active svg {
+  transform: scaleX(-1) scale(0.92);
 }
-.lg-container[dir=rtl].lg-show-in .lg-hide-items .lg-next {
-  transform: translate3d(-10px, 0, 0);
+.lg-container[dir=rtl] .lg-prev, .lg-container[dir=rtl].lg-show-in .lg-hide-items .lg-prev,
+.lg-container[dir=rtl] .lg-closing .lg-prev {
+  transform: translate3d(14px, 0, 0);
 }
-.lg-container[dir=rtl] .lg-outer.lg-right-end .lg-object {
-  animation: lg-left-end 0.3s;
+.lg-container[dir=rtl] .lg-next, .lg-container[dir=rtl].lg-show-in .lg-hide-items .lg-next,
+.lg-container[dir=rtl] .lg-closing .lg-next {
+  transform: translate3d(-14px, 0, 0);
 }
-.lg-container[dir=rtl] .lg-outer.lg-left-end .lg-object {
-  animation: lg-right-end 0.3s;
+.lg-container[dir=rtl].lg-show-in .lg-prev, .lg-container[dir=rtl].lg-show-in .lg-next {
+  transform: translate3d(0, 0, 0);
 }
 .lg-container[dir=rtl] .lg-inner {
   direction: ltr;
@@ -36,6 +39,57 @@
 }
 .lg-container[dir=rtl] .lg-outer.lg-slide.lg-use-css3 .lg-item.lg-current {
   transform: translate3d(0, 0, 0);
+}
+.lg-container[dir=rtl] .lg-outer.lg-parallax.lg-css3 .lg-item.lg-prev-slide {
+  transform: translate3d(100%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-parallax.lg-css3 .lg-item.lg-prev-slide .lg-img-wrap {
+  transform: translate3d(-50%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-parallax.lg-css3 .lg-item.lg-next-slide {
+  transform: translate3d(-100%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-parallax.lg-css3 .lg-item.lg-next-slide .lg-img-wrap {
+  transform: translate3d(50%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-parallax.lg-css3 .lg-item.lg-current {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-parallax.lg-css3 .lg-item.lg-current .lg-img-wrap {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-stack.lg-css3 .lg-item.lg-prev-slide {
+  transform: scale3d(0.94, 0.94, 1) translate3d(22%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-stack.lg-css3 .lg-item.lg-next-slide {
+  transform: scale3d(1, 1, 1) translate3d(-100%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-stack.lg-css3 .lg-item.lg-current {
+  transform: scale3d(1, 1, 1) translate3d(0%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-stack.lg-css3 .lg-item:not(.lg-loading)::after {
+  left: auto;
+  right: -70px;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0));
+}
+.lg-container[dir=rtl] .lg-outer.lg-wipe.lg-css3 .lg-item.lg-prev-slide {
+  transform: translate3d(15%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-wipe.lg-css3 .lg-item.lg-next-slide {
+  transform: translate3d(-100%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-wipe.lg-css3 .lg-item.lg-next-slide .lg-img-wrap {
+  transform: translate3d(100%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-wipe.lg-css3 .lg-item.lg-current {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-wipe.lg-css3 .lg-item.lg-current .lg-img-wrap {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-container[dir=rtl] .lg-outer.lg-wipe.lg-css3 .lg-item:not(.lg-loading)::after {
+  left: auto;
+  right: 0;
 }
 .lg-container[dir=rtl] .lg-toolbar .lg-icon,
 .lg-container[dir=rtl] .lg-toolbar .lg-share-outer {
@@ -60,6 +114,7 @@
   right: auto;
   left: 0;
   text-align: right;
+  transform-origin: 0 0;
 }
 .lg-container[dir=rtl] .lg-outer .lg-dropdown:after {
   right: auto;

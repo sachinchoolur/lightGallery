@@ -1,5 +1,6 @@
 import {
     getOriginCropFlight,
+    getOriginPose,
     getOriginTransform,
     getOriginWindow,
     isUsableOriginRect,
@@ -9,13 +10,14 @@ import {
     parseCssUrl,
     parseObjectFit,
     type FractionRect,
+    type OriginPose,
     type OriginWindowInput,
     type RectLike,
 } from '@lightgallery/headless';
 
 import { lGEvents } from '../../lg-events';
 import { ImageSize } from '../../lg-utils';
-import { LightGallery } from '../../lightgallery';
+import { LightGallery, OriginFlight } from '../../lightgallery';
 import {
     OriginCropSettings,
     originCropSettings,
@@ -32,11 +34,20 @@ interface CropFlight {
     /** The slide's transform on the thumbnail. */
     transform: string;
 
+    /** The numbers behind `transform`: what the spring flight animates. */
+    pose: OriginPose;
+
     /**
      * The stage boxes' transforms that crop the slide to the thumbnail's
      * box, for a cropped thumbnail.
      */
     stage?: { outer: string; inner: string };
+
+    /** The numbers behind `stage`: each box's shift at the crop, px. */
+    shifts?: {
+        outer: { x: number; y: number };
+        inner: { x: number; y: number };
+    };
 
     /** The part of the image the thumbnail file covers: sizes the dummy. */
     region: FractionRect;
@@ -159,7 +170,10 @@ function createStageBox(): HTMLElement {
  * plugin reads the thumbnail's computed fit and position, so no markup is
  * needed. Thumbnails the built-in flight lands exactly keep it.
  *
- * The core's flight is untouched: the plugin replaces the flight's
+ * The core's flight is untouched: the plugin gives the core the flight's
+ * numbers through `getOriginFlight` (the window's pose and the boxes'
+ * shifts, which the core flies on its springs with the slide) and, for a
+ * flight that runs as a CSS transition (an instant one), replaces the
  * transform through `getOriginTransform` and follows each of the core's
  * flight steps with the crop, in the same task.
  */
@@ -179,6 +193,10 @@ export default class OriginCrop {
     private flight?: CropFlight;
     private closing = false;
     private stageMoved = false;
+
+    // The core asked for the flight's numbers: it flies the slide and the
+    // boxes on springs itself, and the CSS follow below stands down.
+    private spring = false;
 
     private observer?: MutationObserver;
     private flipGrace?: ReturnType<typeof setTimeout>;
@@ -231,18 +249,45 @@ export default class OriginCrop {
     private patchCore(): void {
         const core = this.core;
         const getCoreTransform = core.getOriginTransform;
+        const getCoreFlight = core.getOriginFlight;
         const getCoreDummyStyles = core.getDummyImgStyles;
         const getCoreDummy = core.getDummyImageContent;
 
         core.getOriginTransform = (element, imageSize) => {
             const flight = this.getFlight(element, imageSize);
             this.flight = flight;
+            // The core asks for the transform first and, when it will
+            // spring, for the numbers right after (see getOriginFlight);
+            // the CSS follow waits for that answer on a microtask.
+            this.spring = false;
             if (this.closing) {
                 this.followClose();
             }
             return flight
                 ? flight.transform
                 : getCoreTransform.call(core, element, imageSize);
+        };
+
+        // The spring flights: the window's pose, and the two boxes' shifts
+        // for a cropped thumbnail, which the core flies with the slide.
+        core.getOriginFlight = (
+            element,
+            imageSize,
+        ): OriginFlight | undefined => {
+            const flight = this.getFlight(element, imageSize);
+            if (!flight) {
+                return getCoreFlight.call(core, element, imageSize);
+            }
+            this.flight = flight;
+            this.spring = true;
+            const boxes =
+                flight.shifts && this.outerBox && this.innerBox
+                    ? [
+                          { el: this.outerBox, ...flight.shifts.outer },
+                          { el: this.innerBox, ...flight.shifts.inner },
+                      ]
+                    : undefined;
+            return { pose: flight.pose, boxes };
         };
 
         // A pre-cropped thumbnail file covers only a region of the image:
@@ -283,6 +328,7 @@ export default class OriginCrop {
 
         this.restoreCore = () => {
             core.getOriginTransform = getCoreTransform;
+            core.getOriginFlight = getCoreFlight;
             core.getDummyImgStyles = getCoreDummyStyles;
             core.getDummyImageContent = getCoreDummy;
         };
@@ -343,15 +389,17 @@ export default class OriginCrop {
         const { top, bottom } = this.core.mediaContainerPosition;
         const flight = { element, region: origin.region, dummySrc };
         if (!cropped) {
+            const input = {
+                triggerRect: origin.rect,
+                containerRect,
+                top,
+                bottom,
+                imageSize,
+            };
             return {
                 ...flight,
-                transform: getOriginTransform({
-                    triggerRect: origin.rect,
-                    containerRect,
-                    top,
-                    bottom,
-                    imageSize,
-                }),
+                transform: getOriginTransform(input),
+                pose: getOriginPose(input),
             };
         }
         const crop = getOriginCropFlight({
@@ -365,7 +413,9 @@ export default class OriginCrop {
         return {
             ...flight,
             transform: crop.transform,
+            pose: crop.pose,
             stage: { outer: crop.outer, inner: crop.inner },
+            shifts: { outer: crop.outerShift, inner: crop.innerShift },
         };
     }
 
@@ -384,6 +434,10 @@ export default class OriginCrop {
         // flip, runs from it. The slide is not current yet, so this style
         // flush cannot start a transition on it.
         this.outerBox.getBoundingClientRect();
+        if (this.spring) {
+            // The core flies the boxes on springs from here.
+            return;
+        }
         this.followOpen(this.core.getSlideItem(this.core.index).get());
     }
 
@@ -449,7 +503,8 @@ export default class OriginCrop {
         }
         void Promise.resolve().then(() => {
             const slide = this.core.getSlideItem(this.core.index).get();
-            if (!this.closing || !slide) {
+            // A spring close flies the boxes itself.
+            if (!this.closing || !slide || this.spring) {
                 return;
             }
             this.setStage(
@@ -463,6 +518,7 @@ export default class OriginCrop {
     private onAfterClose(): void {
         this.resetStage();
         this.closing = false;
+        this.spring = false;
         this.flight = undefined;
     }
 

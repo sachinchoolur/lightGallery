@@ -36,6 +36,17 @@ export interface AutoplaySettings {
     autoplayControls: boolean;
 
     /**
+     * Ken Burns during the slideshow: while a slide dwells, its photo
+     * scales from 1 to 1.06 about the item's `focalPoint` (the centre
+     * when unset), so the show drifts toward what matters. A touch, a
+     * drag or a stop eases it back instead of snapping. Off under
+     * reduced motion.
+     * @version 3.3
+     * See <a href="/docs/settings/#kenBurns">kenBurns</a>.
+     */
+    kenBurns: boolean;
+
+    /**
      * Specify where the autoplay controls should be appended.
      */
     appendAutoplayControlsTo: string;
@@ -55,5 +66,6 @@ export const autoplaySettings: AutoplaySettings = {
     progressBar: true,
     forceSlideShowAutoplay: false,
     autoplayControls: true,
+    kenBurns: false,
     appendAutoplayControlsTo: '.lg-toolbar',
 };

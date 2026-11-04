@@ -1,5 +1,5 @@
 /*!
- * lightgallery | 3.0.0 | October 8th 2026
+ * lightgallery | 3.0.0 | November 4th 2026
  * http://www.lightgalleryjs.com/
  * Copyright (c) 2020 Sachin Neravath;
  * @license GPLv3
@@ -8,14 +8,23 @@ function isUsableOriginRect(rect) {
   return !!rect && Number.isFinite(rect.left) && Number.isFinite(rect.top) && rect.width > 0 && rect.height > 0;
 }
 function getOriginTransform(input) {
+  return formatOriginPose(getOriginPose(input));
+}
+function formatOriginPose({ x, y, scaleX, scaleY }) {
+  return `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+}
+function getOriginPose(input) {
   const { triggerRect, containerRect, top, bottom, imageSize } = input;
   const availableWidth = containerRect.width;
   const availableHeight = containerRect.height - (top + bottom);
   const x = (availableWidth - triggerRect.width) / 2 - triggerRect.left + containerRect.left;
   const y = (availableHeight - triggerRect.height) / 2 - triggerRect.top + top;
-  const scaleX = triggerRect.width / imageSize.width;
-  const scaleY = triggerRect.height / imageSize.height;
-  return `translate3d(${-x}px, ${-y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+  return {
+    x: -x,
+    y: -y,
+    scaleX: triggerRect.width / imageSize.width,
+    scaleY: triggerRect.height / imageSize.height
+  };
 }
 const WHOLE_IMAGE = { x: 0, y: 0, width: 1, height: 1 };
 const FRACTION_EPSILON = 1e-3;
@@ -220,10 +229,14 @@ function getOriginCropFlight(input) {
   const windowY = imageSize.height * (window2.y + window2.height / 2 - 0.5);
   const x = (triggerRect.width - stageWidth) / 2 - windowX * scaleX;
   const y = (triggerRect.height - stageHeight) / 2 - windowY * scaleY;
+  const pose = { x, y, scaleX, scaleY };
   return {
-    transform: `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`,
+    transform: formatOriginPose(pose),
     outer: `translate3d(${outerX}px, ${outerY}px, 0)`,
-    inner: `translate3d(${innerX}px, ${innerY}px, 0)`
+    inner: `translate3d(${innerX}px, ${innerY}px, 0)`,
+    pose,
+    outerShift: { x: outerX, y: outerY },
+    innerShift: { x: innerX, y: innerY }
   };
 }
 const lGEvents = {
@@ -309,6 +322,7 @@ class OriginCrop {
   constructor(instance) {
     this.closing = false;
     this.stageMoved = false;
+    this.spring = false;
     this.core = instance;
     this.settings = __spreadValues(__spreadValues({}, originCropSettings), this.core.settings);
     return this;
@@ -350,15 +364,30 @@ class OriginCrop {
   patchCore() {
     const core = this.core;
     const getCoreTransform = core.getOriginTransform;
+    const getCoreFlight = core.getOriginFlight;
     const getCoreDummyStyles = core.getDummyImgStyles;
     const getCoreDummy = core.getDummyImageContent;
     core.getOriginTransform = (element, imageSize) => {
       const flight = this.getFlight(element, imageSize);
       this.flight = flight;
+      this.spring = false;
       if (this.closing) {
         this.followClose();
       }
       return flight ? flight.transform : getCoreTransform.call(core, element, imageSize);
+    };
+    core.getOriginFlight = (element, imageSize) => {
+      const flight = this.getFlight(element, imageSize);
+      if (!flight) {
+        return getCoreFlight.call(core, element, imageSize);
+      }
+      this.flight = flight;
+      this.spring = true;
+      const boxes = flight.shifts && this.outerBox && this.innerBox ? [
+        __spreadValues({ el: this.outerBox }, flight.shifts.outer),
+        __spreadValues({ el: this.innerBox }, flight.shifts.inner)
+      ] : void 0;
+      return { pose: flight.pose, boxes };
     };
     core.getDummyImgStyles = (imageSize) => {
       const region = this.flight && this.flight.region;
@@ -387,6 +416,7 @@ class OriginCrop {
     };
     this.restoreCore = () => {
       core.getOriginTransform = getCoreTransform;
+      core.getOriginFlight = getCoreFlight;
       core.getDummyImgStyles = getCoreDummyStyles;
       core.getDummyImageContent = getCoreDummy;
     };
@@ -437,14 +467,16 @@ class OriginCrop {
     const { top, bottom } = this.core.mediaContainerPosition;
     const flight = { element, region: origin.region, dummySrc };
     if (!cropped) {
+      const input = {
+        triggerRect: origin.rect,
+        containerRect,
+        top,
+        bottom,
+        imageSize
+      };
       return __spreadProps(__spreadValues({}, flight), {
-        transform: getOriginTransform({
-          triggerRect: origin.rect,
-          containerRect,
-          top,
-          bottom,
-          imageSize
-        })
+        transform: getOriginTransform(input),
+        pose: getOriginPose(input)
       });
     }
     const crop = getOriginCropFlight({
@@ -457,7 +489,9 @@ class OriginCrop {
     });
     return __spreadProps(__spreadValues({}, flight), {
       transform: crop.transform,
-      stage: { outer: crop.outer, inner: crop.inner }
+      pose: crop.pose,
+      stage: { outer: crop.outer, inner: crop.inner },
+      shifts: { outer: crop.outerShift, inner: crop.innerShift }
     });
   }
   /**
@@ -472,6 +506,9 @@ class OriginCrop {
     }
     this.setStage(stage.outer, stage.inner);
     this.outerBox.getBoundingClientRect();
+    if (this.spring) {
+      return;
+    }
     this.followOpen(this.core.getSlideItem(this.core.index).get());
   }
   /**
@@ -529,7 +566,7 @@ class OriginCrop {
     }
     void Promise.resolve().then(() => {
       const slide = this.core.getSlideItem(this.core.index).get();
-      if (!this.closing || !slide) {
+      if (!this.closing || !slide || this.spring) {
         return;
       }
       this.setStage(
@@ -542,6 +579,7 @@ class OriginCrop {
   onAfterClose() {
     this.resetStage();
     this.closing = false;
+    this.spring = false;
     this.flight = void 0;
   }
   getSlideTransition(slide) {

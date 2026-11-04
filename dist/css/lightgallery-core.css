@@ -39,7 +39,29 @@
 .lg-hide-sub-html .lg-sub-html {
   opacity: 0;
   will-change: transform, opacity;
-  transition: transform 0.25s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.25s cubic-bezier(0, 0, 0.25, 1) 0s;
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) var(--lg-chrome-in, 0ms), opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) var(--lg-chrome-in, 0ms);
+}
+
+.lg-toolbar {
+  transform: translate3d(0, -10px, 0);
+}
+
+.lg-prev {
+  transform: translate3d(-14px, 0, 0);
+}
+
+.lg-next {
+  transform: translate3d(14px, 0, 0);
+}
+
+.lg-prev,
+.lg-next {
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 40ms), opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 40ms);
+}
+
+.lg-hide-sub-html .lg-sub-html {
+  transform: translate3d(0, 8px, 0);
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 80ms), opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 80ms);
 }
 
 .lg-show-in .lg-toolbar,
@@ -47,17 +69,33 @@
 .lg-show-in .lg-next,
 .lg-show-in .lg-pager-outer {
   opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 .lg-show-in.lg-hide-sub-html .lg-sub-html {
   opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+.lg-show-in .lg-prev.disabled,
+.lg-show-in .lg-next.disabled {
+  opacity: 0.35;
+}
+.lg-show-in .lg-outer.lg-visible .lg-prev,
+.lg-show-in .lg-outer.lg-visible .lg-next,
+.lg-show-in .lg-outer.lg-visible .lg-toolbar, .lg-show-in.lg-hide-sub-html .lg-outer.lg-visible .lg-sub-html {
+  transition-delay: 0ms;
+}
+.lg-show-in .lg-hide-items .lg-prev,
+.lg-show-in .lg-hide-items .lg-next,
+.lg-show-in .lg-hide-items .lg-toolbar, .lg-show-in .lg-hide-items.lg-hide-sub-html .lg-sub-html {
+  transition-delay: 0ms;
 }
 .lg-show-in .lg-hide-items .lg-prev {
   opacity: 0;
-  transform: translate3d(-10px, 0, 0);
+  transform: translate3d(-14px, 0, 0);
 }
 .lg-show-in .lg-hide-items .lg-next {
   opacity: 0;
-  transform: translate3d(10px, 0, 0);
+  transform: translate3d(14px, 0, 0);
 }
 .lg-show-in .lg-hide-items .lg-toolbar {
   opacity: 0;
@@ -65,10 +103,21 @@
 }
 .lg-show-in .lg-hide-items.lg-hide-sub-html .lg-sub-html {
   opacity: 0;
-  transform: translate3d(0, 20px, 0);
+  transform: translate3d(0, 8px, 0);
+}
+
+.lg-icon svg,
+.lg-icon img {
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1));
+}
+
+.lg-outer:not(.lg-motion-reduced) .lg-icon:active:not(.disabled) svg,
+.lg-outer:not(.lg-motion-reduced) .lg-icon:active:not(.disabled) img {
+  transform: scale(0.92);
 }
 
 .lg-outer {
+  touch-action: manipulation;
   width: 100%;
   height: 100%;
   position: fixed;
@@ -97,7 +146,6 @@
 }
 .lg-outer.lg-css3.lg-dragging .lg-item.lg-prev-slide, .lg-outer.lg-css3.lg-dragging .lg-item.lg-next-slide, .lg-outer.lg-css3.lg-dragging .lg-item.lg-current {
   transition-duration: 0s !important;
-  opacity: 1;
 }
 .lg-outer.lg-grab img.lg-object {
   cursor: grab;
@@ -121,8 +169,20 @@
   transition: opacity 0s;
   white-space: nowrap;
 }
-.lg-outer .lg-item:not(.lg-start-end-progress) {
-  background: url("../images/loading.gif") no-repeat scroll center center transparent;
+.lg-outer .lg-item.lg-loading:not(.lg-start-end-progress)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #fff;
+  z-index: 1;
+  pointer-events: none;
+  animation: lg-spin 0.8s linear infinite;
 }
 .lg-outer .lg-item {
   display: none !important;
@@ -187,13 +247,57 @@
   top: 50%;
   left: 50%;
 }
+.lg-outer .lg-flight-shadow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: -1;
+  background: rgba(0, 0, 0, 0.6);
+  filter: blur(22px);
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.lg-outer .lg-placeholder-box {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.lg-outer .lg-placeholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(9px);
+  transform: scale(1.08);
+}
+.lg-outer .lg-item.lg-has-placeholder .lg-image {
+  opacity: 0;
+}
+.lg-outer .lg-item.lg-has-placeholder.lg-complete .lg-image {
+  opacity: 1;
+}
+.lg-outer .lg-item.lg-has-placeholder.lg-complete.lg-arrive .lg-image {
+  transition: opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1));
+}
 .lg-outer.lg-components-open:not(.lg-zoomed) .lg-components {
   transform: translate3d(0, 0%, 0);
   opacity: 1;
 }
 .lg-outer.lg-components-open:not(.lg-zoomed) .lg-sub-html {
   opacity: 1;
-  transition: opacity 0.2s ease-out 0.15s;
+  transform: translate3d(0, 0, 0);
+}
+.lg-outer .lg-components .lg-sub-html {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 80ms), opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 80ms);
+}
+.lg-outer:not(.lg-components-open) .lg-components {
+  pointer-events: none;
 }
 .lg-outer .lg-media-cont {
   text-align: center;
@@ -322,14 +426,63 @@
 }
 
 .lg-components {
-  transform: translate3d(0, 100%, 0);
-  will-change: transform;
-  transition: transform 0.35s ease-out 0s;
+  transform: translate3d(0, 26px, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 60ms), opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) calc(var(--lg-chrome-in, 0ms) + 60ms);
   z-index: 1080;
   position: absolute;
   bottom: 0;
   right: 0;
   left: 0;
+}
+
+.lg-outer.lg-motion-reduced .lg-toolbar,
+.lg-outer.lg-motion-reduced .lg-prev,
+.lg-outer.lg-motion-reduced .lg-next,
+.lg-outer.lg-motion-reduced .lg-pager-outer,
+.lg-outer.lg-motion-reduced .lg-sub-html,
+.lg-outer.lg-motion-reduced .lg-components,
+.lg-outer.lg-motion-reduced .lg-thumb-item {
+  transform: none;
+  transition: opacity 120ms ease-out var(--lg-chrome-in, 0ms);
+}
+.lg-outer.lg-motion-reduced .lg-thumb-ring {
+  transition: opacity 120ms ease-out var(--lg-chrome-in, 0ms);
+}
+.lg-outer.lg-motion-reduced .lg-components .lg-sub-html, .lg-outer.lg-motion-reduced.lg-hide-sub-html .lg-sub-html {
+  transform: none;
+}
+.lg-outer.lg-motion-reduced .lg-hide-items .lg-prev,
+.lg-outer.lg-motion-reduced .lg-hide-items .lg-next,
+.lg-outer.lg-motion-reduced .lg-hide-items .lg-toolbar, .lg-outer.lg-motion-reduced .lg-hide-items.lg-hide-sub-html .lg-sub-html {
+  transform: none;
+  transition-delay: 0ms;
+}
+.lg-outer.lg-motion-reduced.lg-closing .lg-toolbar,
+.lg-outer.lg-motion-reduced.lg-closing .lg-prev,
+.lg-outer.lg-motion-reduced.lg-closing .lg-next,
+.lg-outer.lg-motion-reduced.lg-closing .lg-sub-html,
+.lg-outer.lg-motion-reduced.lg-closing .lg-components,
+.lg-outer.lg-motion-reduced.lg-closing .lg-thumb-item {
+  transition: opacity 120ms ease-out 0s;
+}
+.lg-outer.lg-motion-reduced.lg-start-zoom .lg-item:not(.lg-zoomable) .lg-img-wrap,
+.lg-outer.lg-motion-reduced.lg-start-zoom .lg-item:not(.lg-zoomable) .lg-video-cont,
+.lg-outer.lg-motion-reduced.lg-start-zoom .lg-item:not(.lg-zoomable) .lg-media-cont, .lg-outer.lg-motion-reduced.lg-closing.lg-close-to-center .lg-item.lg-current.lg-start-end-progress .lg-img-wrap,
+.lg-outer.lg-motion-reduced.lg-closing.lg-close-to-center .lg-item.lg-current.lg-start-end-progress .lg-video-cont,
+.lg-outer.lg-motion-reduced.lg-closing.lg-close-to-center .lg-item.lg-current.lg-start-end-progress .lg-media-cont {
+  transform: none !important;
+  transition: opacity 200ms ease-out 0s !important;
+}
+.lg-outer.lg-motion-reduced.lg-closing.lg-close-to-center .lg-item.lg-current.lg-start-end-progress {
+  transition: opacity 200ms ease-out 0s;
+}
+
+@keyframes lg-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /*# sourceMappingURL=lightgallery-core.css.map */

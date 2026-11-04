@@ -22,31 +22,31 @@
         right: 20px;
     }
 
-    // Custom prev/next arrows mirror instead of swapping glyphs.
+    // Custom prev/next arrows mirror instead of swapping glyphs, and
+    // keep the mirror while they dip on press.
     .lg-prev.lg-icon-custom svg,
     .lg-next.lg-icon-custom svg {
         transform: scaleX(-1);
     }
-
-    // Chrome enter/exit slides from the mirrored side.
-    &.lg-show-in .lg-hide-items {
-        .lg-prev {
-            @include translate3d(10px, 0, 0);
-        }
-
-        .lg-next {
-            @include translate3d(-10px, 0, 0);
-        }
+    .lg-outer:not(.lg-motion-reduced) .lg-prev.lg-icon-custom:active svg,
+    .lg-outer:not(.lg-motion-reduced) .lg-next.lg-icon-custom:active svg {
+        transform: scaleX(-1) scale(0.92);
     }
 
-    // End-of-gallery bounce points at the mirrored edge (the keyframes
-    // ship with the default theme; only the assignment swaps).
-    .lg-outer.lg-right-end .lg-object {
-        animation: lg-left-end 0.3s;
+    // The arrows enter from, and leave toward, the mirrored edges.
+    .lg-prev,
+    &.lg-show-in .lg-hide-items .lg-prev,
+    .lg-closing .lg-prev {
+        @include translate3d(14px, 0, 0);
     }
-
-    .lg-outer.lg-left-end .lg-object {
-        animation: lg-right-end 0.3s;
+    .lg-next,
+    &.lg-show-in .lg-hide-items .lg-next,
+    .lg-closing .lg-next {
+        @include translate3d(-14px, 0, 0);
+    }
+    &.lg-show-in .lg-prev,
+    &.lg-show-in .lg-next {
+        @include translate3d(0, 0, 0);
     }
 
     // The slide rail keeps its internal LTR geometry: the absolutely
@@ -84,6 +84,90 @@
         }
     }
 
+    // The modes whose cards travel mirror the same way; the drag math
+    // mirrors with them (lg-parallax, lg-stack, lg-wipe). The photo inside a
+    // parallax frame counters its frame, so it mirrors too.
+    .lg-outer.lg-parallax.lg-css3 .lg-item {
+        &.lg-prev-slide {
+            @include transform(translate3d(100%, 0%, 0px));
+
+            .lg-img-wrap {
+                @include transform(translate3d(-50%, 0%, 0px));
+            }
+        }
+
+        &.lg-next-slide {
+            @include transform(translate3d(-100%, 0%, 0px));
+
+            .lg-img-wrap {
+                @include transform(translate3d(50%, 0%, 0px));
+            }
+        }
+
+        &.lg-current {
+            @include transform(translate3d(0%, 0%, 0px));
+
+            .lg-img-wrap {
+                @include transform(translate3d(0%, 0%, 0px));
+            }
+        }
+    }
+
+    .lg-outer.lg-stack.lg-css3 .lg-item {
+        &.lg-prev-slide {
+            @include transform(
+                scale3d(0.94, 0.94, 1) translate3d(22%, 0%, 0px)
+            );
+        }
+
+        &.lg-next-slide {
+            @include transform(scale3d(1, 1, 1) translate3d(-100%, 0%, 0px));
+        }
+
+        &.lg-current {
+            @include transform(scale3d(1, 1, 1) translate3d(0%, 0%, 0px));
+        }
+
+        // The top card enters from the left: its shade sits on its right.
+        &:not(.lg-loading)::after {
+            left: auto;
+            right: -70px;
+            background: linear-gradient(
+                to right,
+                rgba(0, 0, 0, 0.6),
+                rgba(0, 0, 0, 0)
+            );
+        }
+    }
+
+    .lg-outer.lg-wipe.lg-css3 .lg-item {
+        &.lg-prev-slide {
+            @include transform(translate3d(15%, 0%, 0px));
+        }
+
+        &.lg-next-slide {
+            @include transform(translate3d(-100%, 0%, 0px));
+
+            .lg-img-wrap {
+                @include transform(translate3d(100%, 0%, 0px));
+            }
+        }
+
+        &.lg-current {
+            @include transform(translate3d(0%, 0%, 0px));
+
+            .lg-img-wrap {
+                @include transform(translate3d(0%, 0%, 0px));
+            }
+        }
+
+        // The window enters from the left: the cut is its right edge.
+        &:not(.lg-loading)::after {
+            left: auto;
+            right: 0;
+        }
+    }
+
     // Toolbar icons flow from the left; the counter pads on its right.
     .lg-toolbar .lg-icon,
     .lg-toolbar .lg-share-outer {
@@ -115,11 +199,13 @@
         }
     }
 
-    // Share dropdown hangs under the mirrored toolbar corner.
+    // Share dropdown hangs under the mirrored toolbar corner and scales
+    // from it.
     .lg-outer .lg-dropdown {
         right: auto;
         left: 0;
         text-align: right;
+        transform-origin: 0 0;
 
         &:after {
             right: auto;

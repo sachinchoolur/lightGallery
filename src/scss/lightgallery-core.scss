@@ -37,7 +37,28 @@
     overflow: hidden;
 }
 
-// for idle state
+// The chrome choreography: the photo arrives first, the controls second.
+// The runtime publishes the timing as variables on `.lg-outer`
+// (`--lg-chrome-in`: how long after the open the chrome may enter, 65%
+// of the open flight; `--lg-chrome-duration` / `--lg-chrome-easing`: the
+// snap spring; `--lg-chrome-out`: the shared exit, 0.6× the entrance).
+// Each piece has a resting vector and its own offset: the toolbar drops
+// in first, the arrows slide in from their edges 40 ms later, the thumb
+// strip rises at 60 ms with its first thumbs staggered, the caption rises
+// at 80 ms. Idle hide retreats along the same vectors on the same
+// spring; the close leaves everything together, faster, before the
+// flight. The defaults below are the snap spring's numbers for a
+// stylesheet used without the runtime.
+$chrome-duration: var(--lg-chrome-duration, 237ms);
+$chrome-easing: var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1));
+$chrome-in: var(--lg-chrome-in, 0ms);
+$chrome-out: var(--lg-chrome-out, 142ms);
+
+@mixin chrome-transition($delay) {
+    transition: transform $chrome-duration $chrome-easing $delay,
+        opacity $chrome-duration $chrome-easing $delay;
+}
+
 .lg-toolbar,
 .lg-prev,
 .lg-next,
@@ -45,33 +66,70 @@
 .lg-hide-sub-html .lg-sub-html {
     opacity: 0;
     will-change: transform, opacity;
-    @include transitionCustom(
-        transform 0.25s cubic-bezier(0, 0, 0.25, 1) 0s,
-        opacity 0.25s cubic-bezier(0, 0, 0.25, 1) 0s
-    );
+    @include chrome-transition($chrome-in);
 }
-// for idle state
+.lg-toolbar {
+    @include translate3d(0, -10px, 0);
+}
+.lg-prev {
+    @include translate3d(-14px, 0, 0);
+}
+.lg-next {
+    @include translate3d(14px, 0, 0);
+}
+.lg-prev,
+.lg-next {
+    @include chrome-transition(calc(#{$chrome-in} + 40ms));
+}
+.lg-hide-sub-html .lg-sub-html {
+    @include translate3d(0, 8px, 0);
+    @include chrome-transition(calc(#{$chrome-in} + 80ms));
+}
 .lg-show-in {
     .lg-toolbar,
     .lg-prev,
     .lg-next,
     .lg-pager-outer {
         opacity: 1;
+        @include translate3d(0, 0, 0);
     }
     &.lg-hide-sub-html {
         .lg-sub-html {
             opacity: 1;
+            @include translate3d(0, 0, 0);
         }
     }
+    // A disabled arrow (an end without loop) dims to 0.35 rather than
+    // hiding; the idle hide below still takes it to 0.
+    .lg-prev.disabled,
+    .lg-next.disabled {
+        opacity: 0.35;
+    }
+    // The entrance delay belongs to the open alone: once the gallery is
+    // visible, an arrow that dims, brightens or comes back after an
+    // idle hide moves at once.
+    .lg-outer.lg-visible .lg-prev,
+    .lg-outer.lg-visible .lg-next,
+    .lg-outer.lg-visible .lg-toolbar,
+    &.lg-hide-sub-html .lg-outer.lg-visible .lg-sub-html {
+        transition-delay: 0ms;
+    }
+    // Idle hide: back along the entrance vectors, at once.
     .lg-hide-items {
+        .lg-prev,
+        .lg-next,
+        .lg-toolbar,
+        &.lg-hide-sub-html .lg-sub-html {
+            transition-delay: 0ms;
+        }
         .lg-prev {
             opacity: 0;
-            @include translate3d(-10px, 0, 0);
+            @include translate3d(-14px, 0, 0);
         }
 
         .lg-next {
             opacity: 0;
-            @include translate3d(10px, 0, 0);
+            @include translate3d(14px, 0, 0);
         }
 
         .lg-toolbar {
@@ -82,13 +140,31 @@
         &.lg-hide-sub-html {
             .lg-sub-html {
                 opacity: 0;
-                @include translate3d(0, 20px, 0);
+                @include translate3d(0, 8px, 0);
             }
         }
     }
 }
 
+// Press states: the icon inside a pressed toolbar button or arrow dips
+// to 0.92 on the snap spring (the button itself keeps its transform:
+// the arrows' entrance rides on it). Custom markup without an svg or
+// img gets no dip; reduced motion gets none.
+.lg-icon svg,
+.lg-icon img {
+    transition: transform $chrome-duration $chrome-easing;
+}
+.lg-outer:not(.lg-motion-reduced) .lg-icon:active:not(.disabled) svg,
+.lg-outer:not(.lg-motion-reduced) .lg-icon:active:not(.disabled) img {
+    @include transform(scale(0.92));
+}
+
 .lg-outer {
+    // The lightbox owns its gestures: a double tap toggles the zoom
+    // plugin, a pinch zooms the photo, a swipe navigates. Without this
+    // a quick double tap is also the browser's page zoom, which fires a
+    // resize into the middle of the toggle.
+    touch-action: manipulation;
     width: 100%;
     height: 100%;
     position: fixed;
@@ -180,10 +256,24 @@
         white-space: nowrap;
     }
 
+    // The spinner waits for a slow load (`lg-loading`, 300 ms after the
+    // append): a fast load never flashes it. A thin ring, as in the
+    // motion reel, drawn by the stylesheet (no image to fetch).
     .lg-item {
-        &:not(.lg-start-end-progress) {
-            background: url('#{$lg-path-images}/loading.gif') no-repeat scroll
-                center center transparent;
+        &.lg-loading:not(.lg-start-end-progress)::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 28px;
+            height: 28px;
+            margin: -14px 0 0 -14px;
+            border-radius: 50%;
+            border: 2px solid rgba(255, 255, 255, 0.22);
+            border-top-color: #fff;
+            z-index: 1;
+            pointer-events: none;
+            animation: lg-spin 0.8s linear infinite;
         }
         display: none !important;
     }
@@ -270,6 +360,60 @@
         }
     }
 
+    // Flight 2.0: a soft shadow under the photo for the open and close
+    // flights alone. The runtime sizes it like the photo's box and writes
+    // its opacity per frame (it peaks mid-flight: elevation follows
+    // altitude); the blur is static, so only opacity animates.
+    .lg-flight-shadow {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        // Under the photo, wherever it sits in the slide.
+        z-index: -1;
+        background: rgba(0, 0, 0, 0.6);
+        filter: blur(22px);
+        border-radius: 4px;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    // Sharpen on load: a loading slide shows its thumbnail, blurred and
+    // cover-cropped into the photo's box (the runtime sizes the box like
+    // the dummy image); the photo arrives over it. A photo that took
+    // longer than a frame fades in on the snap spring (`lg-arrive`), a
+    // cached one lands at once; the placeholder leaves once the fade is
+    // over.
+    .lg-placeholder-box {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 0;
+    }
+    .lg-placeholder {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        filter: blur(9px);
+        @include transform(scale(1.08));
+    }
+    .lg-item.lg-has-placeholder {
+        .lg-image {
+            opacity: 0;
+        }
+        &.lg-complete .lg-image {
+            opacity: 1;
+        }
+        &.lg-complete.lg-arrive .lg-image {
+            @include transition(
+                opacity var(--lg-chrome-duration, 237ms)
+                    var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
+            );
+        }
+    }
+
     &.lg-components-open {
         &:not(.lg-zoomed) {
             .lg-components {
@@ -278,9 +422,19 @@
             }
             .lg-sub-html {
                 opacity: 1;
-                transition: opacity 0.2s ease-out 0.15s;
+                @include translate3d(0, 0, 0);
             }
         }
+    }
+    // The caption rises into the bar last.
+    .lg-components .lg-sub-html {
+        opacity: 0;
+        @include translate3d(0, 8px, 0);
+        @include chrome-transition(calc(#{$chrome-in} + 80ms));
+    }
+    // A bar that is not open takes no clicks: it is faded, not away.
+    &:not(.lg-components-open) .lg-components {
+        pointer-events: none;
     }
 
     .lg-media-cont {
@@ -488,14 +642,81 @@
     }
 }
 
-// Components
+// Components: the bar rises a little and fades in after the toolbar
+// and the arrows (not from off-screen: the thumbs inside it rise on
+// their own).
 .lg-components {
-    @include translate3d(0, 100%, 0);
-    will-change: transform;
-    @include transitionCustom(transform 0.35s ease-out 0s);
+    @include translate3d(0, 26px, 0);
+    opacity: 0;
+    will-change: transform, opacity;
+    @include chrome-transition(calc(#{$chrome-in} + 60ms));
     z-index: $zindex-components;
     position: absolute;
     bottom: 0;
     right: 0;
     left: 0;
+}
+
+// Reduced motion: the calm profile. Nothing travels or scales; every
+// moment is a short fade. The durations come from the settings profile
+// (150 ms slides, 200 ms open and close); the controls take 120 ms here.
+.lg-outer.lg-motion-reduced {
+    .lg-toolbar,
+    .lg-prev,
+    .lg-next,
+    .lg-pager-outer,
+    .lg-sub-html,
+    .lg-components,
+    .lg-thumb-item {
+        @include transform(none);
+        @include transitionCustom(opacity 120ms ease-out $chrome-in);
+    }
+    .lg-thumb-ring {
+        @include transitionCustom(opacity 120ms ease-out $chrome-in);
+    }
+    .lg-components .lg-sub-html,
+    &.lg-hide-sub-html .lg-sub-html {
+        @include transform(none);
+    }
+    .lg-hide-items {
+        .lg-prev,
+        .lg-next,
+        .lg-toolbar,
+        &.lg-hide-sub-html .lg-sub-html {
+            @include transform(none);
+            transition-delay: 0ms;
+        }
+    }
+    &.lg-closing {
+        .lg-toolbar,
+        .lg-prev,
+        .lg-next,
+        .lg-sub-html,
+        .lg-components,
+        .lg-thumb-item {
+            @include transitionCustom(opacity 120ms ease-out 0s);
+        }
+    }
+    // The open is a fade in place, not a shrink from half size, and the
+    // centre close mirrors it.
+    &.lg-start-zoom .lg-item:not(.lg-zoomable),
+    &.lg-closing.lg-close-to-center .lg-item.lg-current.lg-start-end-progress {
+        .lg-img-wrap,
+        .lg-video-cont,
+        .lg-media-cont {
+            @include transform(none !important);
+            @include transitionCustom(opacity 200ms ease-out 0s !important);
+        }
+    }
+    &.lg-closing.lg-close-to-center {
+        .lg-item.lg-current.lg-start-end-progress {
+            @include transitionCustom(opacity 200ms ease-out 0s);
+        }
+    }
+}
+
+@keyframes lg-spin {
+    to {
+        transform: rotate(360deg);
+    }
 }

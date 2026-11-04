@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, viewport-fit=cover"
+        />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <title>lightGallery feel lab</title>
+        <style>
+            :root {
+                color-scheme: dark;
+            }
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                overflow: hidden;
+                background: #111;
+                color: #eee;
+                font-family: system-ui, -apple-system, sans-serif;
+            }
+            iframe {
+                position: fixed;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                border: 0;
+                background: #111;
+            }
+            iframe[hidden] {
+                display: none;
+            }
+            .pill {
+                position: fixed;
+                top: max(10px, env(safe-area-inset-top));
+                left: 50%;
+                transform: translateX(-50%);
+                z-index: 10;
+                display: flex;
+                gap: 2px;
+                padding: 3px;
+                border-radius: 999px;
+                background: rgba(20, 20, 20, 0.72);
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+                box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+            }
+            .pill button {
+                appearance: none;
+                border: 0;
+                background: transparent;
+                color: #ddd;
+                font: 600 14px/1 system-ui, sans-serif;
+                padding: 9px 14px;
+                border-radius: 999px;
+                min-width: 44px;
+            }
+            .pill button.on {
+                background: #ff4500;
+                color: #fff;
+            }
+            .pill button.menu {
+                font-size: 16px;
+                padding: 9px 12px;
+            }
+            .toast {
+                position: fixed;
+                top: calc(max(10px, env(safe-area-inset-top)) + 46px);
+                left: 50%;
+                transform: translateX(-50%);
+                z-index: 10;
+                max-width: calc(100% - 32px);
+                padding: 7px 12px;
+                border-radius: 10px;
+                background: rgba(20, 20, 20, 0.8);
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+                font-size: 12px;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                opacity: 0;
+                transition: opacity 0.25s;
+                pointer-events: none;
+            }
+            .toast.show {
+                opacity: 1;
+            }
+            .sheet {
+                position: fixed;
+                inset: 0;
+                z-index: 20;
+                background: rgba(0, 0, 0, 0.55);
+                display: none;
+            }
+            .sheet.open {
+                display: block;
+            }
+            .panel {
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                max-height: 86%;
+                overflow: auto;
+                background: #1b1b1b;
+                border-radius: 16px 16px 0 0;
+                padding: 14px 14px max(14px, env(safe-area-inset-bottom));
+            }
+            .panel h2 {
+                margin: 0 0 6px;
+                font-size: 15px;
+            }
+            .meta {
+                font-size: 11px;
+                color: #999;
+                margin-bottom: 10px;
+                word-break: break-word;
+            }
+            .actions {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px;
+                margin: 10px 0 12px;
+            }
+            .actions button {
+                appearance: none;
+                border: 1px solid #444;
+                background: #262626;
+                color: #eee;
+                font: 500 13px system-ui, sans-serif;
+                padding: 8px 12px;
+                border-radius: 8px;
+            }
+            table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 11.5px;
+                font-variant-numeric: tabular-nums;
+            }
+            th,
+            td {
+                text-align: right;
+                padding: 5px 4px;
+                border-bottom: 1px solid #2a2a2a;
+                white-space: nowrap;
+            }
+            th:first-child,
+            td:first-child {
+                text-align: left;
+            }
+            th {
+                color: #999;
+                font-weight: 500;
+                position: sticky;
+                top: 0;
+                background: #1b1b1b;
+            }
+            td.side {
+                font-weight: 700;
+            }
+            tr.A td.side {
+                color: #7cc4ff;
+            }
+            tr.B td.side {
+                color: #ffb07c;
+            }
+            .better {
+                color: #6fdc8c;
+            }
+            .hint {
+                font-size: 11px;
+                color: #888;
+                margin-top: 10px;
+                line-height: 1.4;
+            }
+        </style>
+    </head>
+    <body>
+        <iframe id="frame-old" hidden></iframe>
+        <iframe id="frame-new" hidden></iframe>
+        <div class="pill">
+            <button id="btn-A">A</button>
+            <button id="btn-B">B</button>
+            <button class="menu" id="btn-menu" aria-label="results">≡</button>
+        </div>
+        <div class="toast" id="toast"></div>
+        <div class="sheet" id="sheet">
+            <div class="panel">
+                <h2>Feel lab</h2>
+                <div class="meta" id="meta"></div>
+                <div class="actions">
+                    <button id="btn-reveal">Reveal A/B</button>
+                    <button id="btn-shuffle">Shuffle &amp; reload</button>
+                    <button id="btn-export">Export JSON</button>
+                    <button id="btn-clear">Clear</button>
+                    <button id="btn-close">Close</button>
+                </div>
+                <table id="table">
+                    <thead>
+                        <tr>
+                            <th>gesture</th>
+                            <th>side</th>
+                            <th>n</th>
+                            <th>lift→move</th>
+                            <th>settle</th>
+                            <th>track</th>
+                            <th>dropped</th>
+                            <th>longest</th>
+                            <th>jolt</th>
+                            <th>carry</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+                <div class="hint">
+                    Do the same gesture on A and B: swipe, flick, catch a slide
+                    mid-flight, pull past the first slide, pinch, twist two
+                    fingers, pan while zoomed, swipe down to close, press the
+                    arrows. lift→move: ms from lifting the finger to the first
+                    frame that moves. settle: ms from the lift until the content
+                    rests. track: px the content trails the finger during a drag
+                    (pinch: % off the finger ratio; twist: degrees behind the
+                    fingers). dropped: frames longer than 1.6 display intervals.
+                    jolt: largest frame-to-frame speed-up after the lift (1 =
+                    none). carry: speed right after the lift ÷ speed right
+                    before. Medians over n gestures.
+                </div>
+            </div>
+        </div>
+        <script type="module">
+            const config = await (await fetch('/config.json')).json();
+            const frames = {
+                old: document.getElementById('frame-old'),
+                new: document.getElementById('frame-new'),
+            };
+            // blind mapping: which side is which build, kept for the tab's life
+            let map = null;
+            try {
+                map = JSON.parse(sessionStorage.getItem('feel-map'));
+            } catch {}
+            if (!map) {
+                map =
+                    Math.random() < 0.5
+                        ? { A: 'old', B: 'new' }
+                        : { A: 'new', B: 'old' };
+                try {
+                    sessionStorage.setItem('feel-map', JSON.stringify(map));
+                } catch {}
+            }
+            let revealed = config.blind === false;
+            frames.old.src = '/gallery.html?build=old';
+            frames.new.src = '/gallery.html?build=new';
+            let side = 'A';
+            const btn = {
+                A: document.getElementById('btn-A'),
+                B: document.getElementById('btn-B'),
+            };
+            const labelOf = (s) =>
+                revealed ? `${s} · ${config.labels[map[s]]}` : s;
+            const show = (s) => {
+                side = s;
+                for (const k of ['A', 'B']) {
+                    btn[k].classList.toggle('on', k === s);
+                    btn[k].textContent = labelOf(k);
+                    frames[map[k]].hidden = k !== s;
+                }
+            };
+            btn.A.onclick = () => show('A');
+            btn.B.onclick = () => show('B');
+            show('A');
+
+            // results
+            let results = [];
+            try {
+                results =
+                    JSON.parse(sessionStorage.getItem('feel-results')) || [];
+            } catch {}
+            const device = {
+                ua: navigator.userAgent,
+                viewport: `${innerWidth}×${innerHeight}`,
+                dpr: devicePixelRatio,
+                touch: navigator.maxTouchPoints,
+            };
+            const toast = document.getElementById('toast');
+            let toastTimer = null;
+            const say = (text) => {
+                toast.textContent = text;
+                toast.classList.add('show');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(
+                    () => toast.classList.remove('show'),
+                    2600,
+                );
+            };
+            const sideOf = (build) => (map.A === build ? 'A' : 'B');
+            const fmt = (v, unit = '') =>
+                v == null || Number.isNaN(v) ? '–' : `${v}${unit}`;
+            window.addEventListener('message', (e) => {
+                if (e.data?.type !== 'feel') return;
+                const r = e.data.result;
+                const entry = {
+                    side: sideOf(e.data.build),
+                    build: e.data.build,
+                    label: e.data.label,
+                    at: e.data.at,
+                    result: r,
+                    device,
+                };
+                results.push(entry);
+                try {
+                    sessionStorage.setItem(
+                        'feel-results',
+                        JSON.stringify(
+                            results.map((x) => ({ ...x, raw: undefined })),
+                        ),
+                    );
+                } catch {}
+                fetch('/results', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ ...entry, raw: e.data.raw }),
+                }).catch(() => {});
+                say(
+                    `${entry.side} · ${r.name} · lift→move ${fmt(
+                        r.releaseDelay,
+                        ' ms',
+                    )} · settle ${fmt(r.settleAfterUp, ' ms')} · dropped ${fmt(
+                        r.dropped,
+                    )} · track ${fmt(r.track?.meanErr)}`,
+                );
+                render();
+            });
+
+            const median = (a) => {
+                const s = a
+                    .filter((x) => x != null && !Number.isNaN(x))
+                    .sort((x, y) => x - y);
+                return s.length ? s[Math.floor(s.length / 2)] : null;
+            };
+            const tbody = document.querySelector('#table tbody');
+            const render = () => {
+                const names = [...new Set(results.map((r) => r.result.name))];
+                const rows = [];
+                for (const name of names) {
+                    const per = {};
+                    for (const s of ['A', 'B']) {
+                        const rs = results
+                            .filter(
+                                (r) => r.result.name === name && r.side === s,
+                            )
+                            .map((r) => r.result);
+                        if (!rs.length) continue;
+                        per[s] = {
+                            n: rs.length,
+                            lift: median(rs.map((r) => r.releaseDelay)),
+                            settle: median(rs.map((r) => r.settleAfterUp)),
+                            track: median(rs.map((r) => r.track?.meanErr)),
+                            trackUnit: rs[0].track?.unit?.startsWith('%')
+                                ? '%'
+                                : rs[0].track?.unit?.startsWith('deg')
+                                ? '°'
+                                : '',
+                            dropped: median(rs.map((r) => r.dropped)),
+                            longest: median(rs.map((r) => r.longest)),
+                            jolt: median(rs.map((r) => r.jolt)),
+                            carry: median(
+                                rs.map((r) =>
+                                    r.release && r.release.before
+                                        ? Math.round(
+                                              (100 * r.release.after) /
+                                                  r.release.before,
+                                          )
+                                        : null,
+                                ),
+                            ),
+                        };
+                    }
+                    const lower = (k) =>
+                        per.A &&
+                        per.B &&
+                        per.A[k] != null &&
+                        per.B[k] != null &&
+                        per.A[k] !== per.B[k]
+                            ? per.A[k] < per.B[k]
+                                ? 'A'
+                                : 'B'
+                            : null;
+                    const best = {
+                        lift: lower('lift'),
+                        settle: null,
+                        track: lower('track'),
+                        dropped: lower('dropped'),
+                        longest: lower('longest'),
+                        jolt: lower('jolt'),
+                    };
+                    for (const s of ['A', 'B']) {
+                        const p = per[s];
+                        if (!p) continue;
+                        const cell = (k, v) =>
+                            `<td class="${
+                                best[k] === s ? 'better' : ''
+                            }">${v}</td>`;
+                        rows.push(
+                            `<tr class="${s}"><td>${name}</td><td class="side">${labelOf(
+                                s,
+                            )}</td><td>${p.n}</td>${cell(
+                                'lift',
+                                fmt(p.lift),
+                            )}${cell('settle', fmt(p.settle))}${cell(
+                                'track',
+                                fmt(p.track, p.trackUnit),
+                            )}${cell('dropped', fmt(p.dropped))}${cell(
+                                'longest',
+                                fmt(p.longest),
+                            )}${cell('jolt', fmt(p.jolt))}<td>${fmt(
+                                p.carry,
+                                '%',
+                            )}</td></tr>`,
+                        );
+                    }
+                }
+                tbody.innerHTML =
+                    rows.join('') ||
+                    '<tr><td colspan="10">No gestures yet.</td></tr>';
+                document.getElementById('meta').textContent = `${
+                    device.viewport
+                } @${device.dpr}x · ${device.touch} touch points · ${
+                    revealed
+                        ? `A = ${config.labels[map.A]}, B = ${
+                              config.labels[map.B]
+                          }`
+                        : 'blind: A/B hidden'
+                } · ${device.ua}`;
+            };
+            render();
+
+            const sheet = document.getElementById('sheet');
+            document.getElementById('btn-menu').onclick = () => {
+                render();
+                sheet.classList.add('open');
+            };
+            document.getElementById('btn-close').onclick = () =>
+                sheet.classList.remove('open');
+            sheet.addEventListener('click', (e) => {
+                if (e.target === sheet) sheet.classList.remove('open');
+            });
+            document.getElementById('btn-reveal').onclick = () => {
+                revealed = !revealed;
+                show(side);
+                render();
+            };
+            document.getElementById('btn-shuffle').onclick = () => {
+                try {
+                    sessionStorage.removeItem('feel-map');
+                } catch {}
+                location.reload();
+            };
+            document.getElementById('btn-clear').onclick = () => {
+                results = [];
+                try {
+                    sessionStorage.removeItem('feel-results');
+                } catch {}
+                render();
+            };
+            document.getElementById('btn-export').onclick = () => {
+                const blob = new Blob(
+                    [
+                        JSON.stringify(
+                            { map, labels: config.labels, device, results },
+                            null,
+                            1,
+                        ),
+                    ],
+                    { type: 'application/json' },
+                );
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `feel-lab-${Date.now()}.json`;
+                a.click();
+            };
+        </script>
+    </body>
+</html>

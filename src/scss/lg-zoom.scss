@@ -22,14 +22,15 @@
             }
         }
     }
+    // The toggles (a double tap, a double click, the zoom buttons,
+    // actual size) and every release run on springs that write each
+    // frame, so the wrap and the image carry no transform transition
+    // of their own; the settle ease below serves the gesture code that
+    // still asks for it.
     &.lg-use-transition-for-zoom {
         .lg-item.lg-complete.lg-zoomable {
             .lg-img-wrap {
                 will-change: transform;
-                @include transitionCustom(
-                    transform $zoom-transition-duration
-                        cubic-bezier(0.12, 0.415, 0.01, 1.19) 0s
-                );
             }
         }
         &.lg-zoom-drag-transition {
@@ -89,11 +90,7 @@
         .lg-dummy-img {
             // Translate required for zoom
             @include scale3d(1, 1, 1);
-            @include transitionCustom(
-                transform $zoom-transition-duration
-                    cubic-bezier(0.12, 0.415, 0.01, 1.19) 0s,
-                opacity 0.15s !important
-            );
+            @include transitionCustom(opacity 0.15s !important);
             @include backface-visibility(hidden);
 
             &.no-transition {

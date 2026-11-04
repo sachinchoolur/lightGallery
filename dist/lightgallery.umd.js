@@ -2,7 +2,7 @@
   typeof exports === "object" && typeof module !== "undefined" ? module.exports = factory() : typeof define === "function" && define.amd ? define(factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, global.lightGallery = factory());
 })(this, function() {
   "use strict";/*!
- * lightgallery | 3.0.0 | October 8th 2026
+ * lightgallery | 3.0.0 | November 4th 2026
  * http://www.lightgalleryjs.com/
  * Copyright (c) 2020 Sachin Neravath;
  * @license GPLv3
@@ -92,6 +92,83 @@
     const caption = (options.caption || "").replace(/\s+/g, " ").trim();
     return caption ? `${base}, ${caption}` : base;
   }
+  var __defProp$5 = Object.defineProperty;
+  var __defProps$4 = Object.defineProperties;
+  var __getOwnPropDescs$4 = Object.getOwnPropertyDescriptors;
+  var __getOwnPropSymbols$5 = Object.getOwnPropertySymbols;
+  var __hasOwnProp$5 = Object.prototype.hasOwnProperty;
+  var __propIsEnum$5 = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp$5 = (obj, key, value) => key in obj ? __defProp$5(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues$5 = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp$5.call(b, prop))
+        __defNormalProp$5(a, prop, b[prop]);
+    if (__getOwnPropSymbols$5)
+      for (var prop of __getOwnPropSymbols$5(b)) {
+        if (__propIsEnum$5.call(b, prop))
+          __defNormalProp$5(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps$4 = (a, b) => __defProps$4(a, __getOwnPropDescs$4(b));
+  const REMOVED_GALLERY_MODES = [
+    "lg-zoom-out-in",
+    "lg-zoom-in-out",
+    "lg-slide-circular",
+    "lg-slide-circular-vertical",
+    "lg-slide-vertical",
+    "lg-slide-vertical-growth",
+    "lg-slide-skew-only",
+    "lg-slide-skew-only-rev",
+    "lg-slide-skew-only-y",
+    "lg-slide-skew-only-y-rev",
+    "lg-slide-skew-rev",
+    "lg-slide-skew-cross",
+    "lg-slide-skew-cross-rev",
+    "lg-slide-skew-ver",
+    "lg-slide-skew-ver-rev",
+    "lg-slide-skew-ver-cross",
+    "lg-slide-skew-ver-cross-rev",
+    "lg-lollipop",
+    "lg-lollipop-rev",
+    "lg-rotate",
+    "lg-rotate-rev",
+    "lg-tube"
+  ];
+  const warnedRemovedModes = /* @__PURE__ */ new Set();
+  function resolveGalleryMode(mode) {
+    if (!REMOVED_GALLERY_MODES.includes(mode)) {
+      return mode;
+    }
+    if (!warnedRemovedModes.has(mode) && typeof console !== "undefined") {
+      warnedRemovedModes.add(mode);
+      console.warn(
+        `lightGallery: the transition mode "${mode}" was removed in 3.1 and renders as lg-slide. See https://www.lightgalleryjs.com/docs/migration/#transition-modes`
+      );
+    }
+    return "lg-slide";
+  }
+  const REDUCED_MOTION_PROFILE = {
+    mode: "lg-fade",
+    speed: 150,
+    startAnimationDuration: 200,
+    backdropDuration: 200,
+    zoomFromOrigin: false,
+    slideEndAnimation: false
+  };
+  function resolveMotion(motion, prefersReducedMotion) {
+    if (motion === "auto") {
+      return prefersReducedMotion ? "reduced" : "full";
+    }
+    return motion;
+  }
+  function applyMotionProfile(settings, prefersReducedMotion) {
+    const motion = resolveMotion(settings.motion, prefersReducedMotion);
+    if (motion === "reduced") {
+      return __spreadProps$4(__spreadValues$5(__spreadValues$5({}, settings), REDUCED_MOTION_PROFILE), { motion });
+    }
+    return __spreadProps$4(__spreadValues$5({}, settings), { motion });
+  }
   const SPRING_SETTLE_DAMPING = 1;
   const SPRING_NATURAL_FREQUENCY = 12;
   const DECELERATION_RATE = 0.995;
@@ -128,6 +205,49 @@
   function isSpringSettled(state, target, restDelta = 0.3, restVelocity = 0.012) {
     return Math.abs(state.position - target) < restDelta && Math.abs(state.velocity) < restVelocity;
   }
+  function sampleStepAt(elapsedMs, stepMs) {
+    if (elapsedMs < stepMs * 20) {
+      return stepMs;
+    }
+    if (elapsedMs < stepMs * 40) {
+      return stepMs * 2;
+    }
+    return stepMs * 4;
+  }
+  function sampleRelease(from, velocity, target, config = {}, {
+    stepMs = 8,
+    restDelta,
+    restVelocity,
+    maxMs = 5e3
+  } = {}) {
+    const times = [0];
+    const positions = [from];
+    let state = { position: from, velocity };
+    let elapsed = 0;
+    for (; ; ) {
+      if (isSpringSettled(state, target, restDelta, restVelocity)) {
+        break;
+      }
+      const step = sampleStepAt(elapsed, stepMs);
+      if (elapsed + step > maxMs) {
+        break;
+      }
+      state = stepSpring(state, target, step, config);
+      elapsed += step;
+      times.push(elapsed);
+      positions.push(state.position);
+    }
+    positions[positions.length - 1] = target;
+    return { duration: elapsed, times, positions };
+  }
+  function springStateAt(from, velocity, target, config = {}, tMs) {
+    return stepSpring(
+      { position: from, velocity },
+      target,
+      Math.max(tMs, 0),
+      config
+    );
+  }
   const SWIPE_AXIS_THRESHOLD = 10;
   const FLICK_VELOCITY = 0.5;
   const FLICK_MIN_DISTANCE = 20;
@@ -135,10 +255,18 @@
   const VERTICAL_CLOSE_RATIO = 0.4;
   const VERTICAL_CLOSE_MIN_DRAG = 40;
   const SLIDE_EDGE_FRICTION = 0.35;
-  function getEdgeFrictionedDelta(deltaX, hasPrev, hasNext, direction = "ltr") {
+  const RUBBER_BAND_STIFFNESS = 0.55;
+  function getRubberBand(overshoot, limit, stiffness = RUBBER_BAND_STIFFNESS) {
+    if (overshoot === 0 || limit <= 0) {
+      return 0;
+    }
+    const x = Math.abs(overshoot);
+    return Math.sign(overshoot) * (1 - 1 / (x * stiffness / limit + 1)) * limit;
+  }
+  function getEdgeFrictionedDelta(deltaX, hasPrev, hasNext, direction = "ltr", slideWidth = 0) {
     const [towardPrev, towardNext] = direction === "rtl" ? [hasNext, hasPrev] : [hasPrev, hasNext];
     if (deltaX > 0 && !towardPrev || deltaX < 0 && !towardNext) {
-      return deltaX * SLIDE_EDGE_FRICTION;
+      return slideWidth > 0 ? getRubberBand(deltaX, slideWidth) : deltaX * SLIDE_EDGE_FRICTION;
     }
     return deltaX;
   }
@@ -174,6 +302,18 @@
       backdropOpacity: 1 - distance / viewportHeight,
       transform: `translate3d(0px, ${deltaY}px, 0px) scale3d(${scale}, ${scale}, 1)`,
       hideUi: distance > VERTICAL_CLOSE_THRESHOLD
+    };
+  }
+  function getCloseDragEffects(deltaX, deltaY, viewportWidth, viewportHeight) {
+    const distance = Math.hypot(deltaX, deltaY);
+    const scale = Math.max(1 - distance / (viewportWidth * 2), 0.1);
+    return {
+      x: deltaX,
+      y: deltaY,
+      scale,
+      backdropOpacity: Math.max(1 - distance / viewportHeight, 0),
+      transform: `translate3d(${deltaX}px, ${deltaY}px, 0px) scale3d(${scale}, ${scale}, 1)`,
+      hideUi: Math.abs(deltaY) > VERTICAL_CLOSE_THRESHOLD
     };
   }
   function getSwipeReleaseVerdict({
@@ -220,6 +360,224 @@
     }
     return touchLoop ? slidesCount - 1 : null;
   }
+  function getCaughtReleaseVerdict({
+    heading,
+    projectedTravel,
+    swipe,
+    direction
+  }) {
+    if (swipe !== "stay") {
+      if (swipe === direction) {
+        return heading === "to" ? "beyond" : "land";
+      }
+      return heading === "from" ? "behind" : "back";
+    }
+    return projectedTravel > 0.5 ? "land" : "back";
+  }
+  var __defProp$4 = Object.defineProperty;
+  var __defProps$3 = Object.defineProperties;
+  var __getOwnPropDescs$3 = Object.getOwnPropertyDescriptors;
+  var __getOwnPropSymbols$4 = Object.getOwnPropertySymbols;
+  var __hasOwnProp$4 = Object.prototype.hasOwnProperty;
+  var __propIsEnum$4 = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp$4 = (obj, key, value) => key in obj ? __defProp$4(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues$4 = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp$4.call(b, prop))
+        __defNormalProp$4(a, prop, b[prop]);
+    if (__getOwnPropSymbols$4)
+      for (var prop of __getOwnPropSymbols$4(b)) {
+        if (__propIsEnum$4.call(b, prop))
+          __defNormalProp$4(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps$3 = (a, b) => __defProps$3(a, __getOwnPropDescs$3(b));
+  const CROSSFADE_DRAG_RANGE = 0.5;
+  const CROSSFADE_DRAG_PARALLAX = 0.35;
+  const PARALLAX_INNER = 0.5;
+  const STACK_COVERED_SCALE = 0.94;
+  const STACK_COVERED_OPACITY = 0.5;
+  const STACK_SHADE_NEAR = 0.2;
+  const STACK_SHADE_FAR = 1 / 3;
+  const WIPE_COVERED_OPACITY = 0.6;
+  const WIPE_EDGE_BAND = 0.05;
+  const crossfade = (prev, next) => ({
+    prev,
+    next,
+    crossfade: true,
+    range: CROSSFADE_DRAG_RANGE,
+    parallax: CROSSFADE_DRAG_PARALLAX
+  });
+  const pinned = (prev, next) => ({ prev, next, crossfade: false, range: 1, parallax: 0 });
+  const REDUCED_MOTION_DRAG = __spreadProps$3(__spreadValues$4({}, crossfade({}, {})), {
+    parallax: 0
+  });
+  const DRAG_MODES = {
+    "lg-fade": crossfade({}, {}),
+    "lg-zoom-in": crossfade({ scale: 1.3 }, { scale: 1.3 }),
+    "lg-zoom-in-big": crossfade({ scale: 2 }, { scale: 2 }),
+    "lg-zoom-out": crossfade({ scale: 0.7 }, { scale: 0.7 }),
+    "lg-zoom-out-big": crossfade({ scale: 0 }, { scale: 0 }),
+    "lg-soft-zoom": crossfade({ scale: 1.1 }, { scale: 0.9 }),
+    "lg-scale-up": crossfade({ scale: 0.8, y: 0.1 }, { scale: 0.8, y: 0.1 }),
+    "lg-slide-skew": pinned({ skewX: 20, x: -1 }, { skewX: 20, x: 1 }),
+    "lg-parallax": __spreadProps$3(__spreadValues$4({}, pinned({ x: -1 }, { x: 1 })), { inner: PARALLAX_INNER }),
+    "lg-stack": __spreadProps$3(__spreadValues$4({}, pinned(
+      {
+        x: -0.22,
+        scale: STACK_COVERED_SCALE,
+        opacity: STACK_COVERED_OPACITY
+      },
+      { x: 1 }
+    )), {
+      shade: { near: STACK_SHADE_NEAR, far: STACK_SHADE_FAR }
+    }),
+    "lg-wipe": __spreadProps$3(__spreadValues$4({}, pinned(
+      { x: -0.15, opacity: WIPE_COVERED_OPACITY },
+      { x: 1 }
+    )), {
+      inner: 1,
+      innerOnTop: true,
+      shade: { near: WIPE_EDGE_BAND, far: WIPE_EDGE_BAND }
+    })
+  };
+  function getDragMode(mode) {
+    return mode in DRAG_MODES ? mode : "lg-slide";
+  }
+  function hasInnerFrame(mode) {
+    var _a;
+    return ((_a = DRAG_MODES[mode]) == null ? void 0 : _a.inner) !== void 0;
+  }
+  function getEdgeShade(travel, near, far) {
+    if (travel <= 0 || travel >= 1) {
+      return 0;
+    }
+    return format$1(Math.min(1, travel / near) * Math.min(1, (1 - travel) / far));
+  }
+  function getDragCommitDistance(mode, slideWidth) {
+    const spec = DRAG_MODES[mode];
+    return spec ? spec.range * slideWidth : slideWidth * 115 / 110;
+  }
+  function getSlideFrame(mode, offset, slideWidth, direction = "ltr", motion = "full") {
+    const mirror = direction === "rtl" ? -1 : 1;
+    const commit = motion === "reduced" ? REDUCED_MOTION_DRAG.range * slideWidth : getDragCommitDistance(mode, slideWidth);
+    const deltaX = -offset * commit * mirror;
+    return getDragFrame(mode, deltaX, slideWidth, direction, motion);
+  }
+  function getDragFrame(mode, deltaX, slideWidth, direction = "ltr", motion = "full") {
+    const spec = motion === "reduced" ? REDUCED_MOTION_DRAG : DRAG_MODES[mode];
+    if (!spec) {
+      const transforms = getHorizontalDragTransforms(
+        deltaX,
+        slideWidth,
+        direction
+      );
+      return {
+        current: { transform: transforms.current, opacity: 1 },
+        prev: { transform: transforms.prev, opacity: 1 },
+        next: { transform: transforms.next, opacity: 1 }
+      };
+    }
+    const mirror = direction === "rtl" ? -1 : 1;
+    const towardNext = direction === "rtl" ? deltaX > 0 : deltaX < 0;
+    const rangePx = spec.range * slideWidth;
+    const travel = rangePx > 0 ? Math.abs(deltaX) / rangePx : 0;
+    const progress = Math.min(travel, 1);
+    const translateProgress = spec.crossfade ? progress : travel;
+    const finger = slideWidth > 0 ? deltaX / slideWidth : 0;
+    const outgoingShift = spec.parallax * finger;
+    const incomingShift = spec.parallax * (finger - Math.sign(deltaX) * spec.range);
+    const used = {
+      skew: spec.prev.skewX !== void 0 || spec.next.skewX !== void 0,
+      scale: spec.prev.scale !== void 0 || spec.next.scale !== void 0,
+      translate: spec.parallax > 0 || spec.prev.x !== void 0 || spec.next.x !== void 0 || spec.prev.y !== void 0 || spec.next.y !== void 0
+    };
+    const rest = (state) => {
+      var _a, _b, _c, _d, _e;
+      return {
+        x: ((_a = state.x) != null ? _a : 0) * mirror,
+        y: (_b = state.y) != null ? _b : 0,
+        scale: (_c = state.scale) != null ? _c : 1,
+        skewX: (_d = state.skewX) != null ? _d : 0,
+        opacity: (_e = state.opacity) != null ? _e : 1
+      };
+    };
+    const centre = rest({});
+    const prevRest = rest(spec.prev);
+    const nextRest = rest(spec.next);
+    const incomingRest = towardNext ? nextRest : prevRest;
+    const outgoingRest = towardNext ? prevRest : nextRest;
+    const otherRest = towardNext ? prevRest : nextRest;
+    const between = (from, to, shift) => {
+      const parts = [];
+      const x = lerp(from.x, to.x, translateProgress) + shift;
+      if (used.skew) {
+        parts.push(
+          `skew(${format$1(
+            lerp(from.skewX, to.skewX, progress)
+          )}deg, 0deg)`
+        );
+      }
+      if (used.scale) {
+        const scale = format$1(lerp(from.scale, to.scale, progress));
+        parts.push(`scale3d(${scale}, ${scale}, 1)`);
+      }
+      if (used.translate) {
+        const y = lerp(from.y, to.y, translateProgress);
+        parts.push(
+          `translate3d(${format$1(x * 100)}%, ${format$1(y * 100)}%, 0)`
+        );
+      }
+      const transform = parts.length ? parts.join(" ") : "none";
+      const style = {
+        transform,
+        // A pinned mode scrubs a resting opacity with the scale (the
+        // covered card of lg-stack); a crossfade overrides it below.
+        opacity: format$1(lerp(from.opacity, to.opacity, progress))
+      };
+      const top = from !== to && (from === nextRest || to === nextRest);
+      if (spec.inner !== void 0) {
+        const inner = spec.innerOnTop && !top ? 0 : spec.inner;
+        style.inner = `translate3d(${format$1(-inner * x * 100)}%, 0%, 0)`;
+      }
+      if (spec.shade) {
+        style.shade = top ? getEdgeShade(x * mirror, spec.shade.near, spec.shade.far) : 0;
+      }
+      return style;
+    };
+    const current = between(centre, outgoingRest, outgoingShift);
+    const incoming = between(incomingRest, centre, incomingShift);
+    const other = between(otherRest, otherRest, 0);
+    if (spec.crossfade) {
+      current.opacity = 1 - progress;
+      incoming.opacity = progress;
+      other.opacity = 0;
+    }
+    return {
+      current,
+      prev: towardNext ? other : incoming,
+      next: towardNext ? incoming : other
+    };
+  }
+  function lerp(from, to, t) {
+    return from + (to - from) * t;
+  }
+  function format$1(value) {
+    return Math.round(value * 1e4) / 1e4 || 0;
+  }
+  const CAPTION_RISE_PX = 6;
+  function getCaptionFrame(travel, motion = "full") {
+    const t = Math.min(Math.abs(travel), 1);
+    if (t <= 0.5) {
+      return { opacity: 1 - t / 0.5, y: 0 };
+    }
+    const arrived = (t - 0.5) / 0.5;
+    return {
+      opacity: arrived,
+      y: motion === "reduced" ? 0 : CAPTION_RISE_PX * (1 - arrived)
+    };
+  }
   function parseImageSize(lgSize, viewportWidth) {
     if (!lgSize) {
       return void 0;
@@ -261,14 +619,23 @@
     return `translate3d(0, 0, 0) scale3d(${scale}, ${scale}, 1)`;
   }
   function getOriginTransform(input) {
+    return formatOriginPose(getOriginPose(input));
+  }
+  function formatOriginPose({ x, y, scaleX, scaleY }) {
+    return `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+  }
+  function getOriginPose(input) {
     const { triggerRect, containerRect, top, bottom, imageSize } = input;
     const availableWidth = containerRect.width;
     const availableHeight = containerRect.height - (top + bottom);
     const x = (availableWidth - triggerRect.width) / 2 - triggerRect.left + containerRect.left;
     const y = (availableHeight - triggerRect.height) / 2 - triggerRect.top + top;
-    const scaleX = triggerRect.width / imageSize.width;
-    const scaleY = triggerRect.height / imageSize.height;
-    return `translate3d(${-x}px, ${-y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+    return {
+      x: -x,
+      y: -y,
+      scaleX: triggerRect.width / imageSize.width,
+      scaleY: triggerRect.height / imageSize.height
+    };
   }
   const coreDefaultIcons = {
     close: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="currentColor"><path transform="translate(0, 960) scale(1, -1)" d="M810 664.667l-238-238 238-238-60-60-238 238-238-238-60 60 238 238-238 238 60 60 238-238 238 238z"/></svg>',
@@ -280,25 +647,25 @@
     maximize: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="currentColor"><path transform="translate(0, 960) scale(1, -1)" d="M793.003 768l-225.835-225.835c-16.683-16.683-16.683-43.691 0-60.331s43.691-16.683 60.331 0l225.835 225.835v-153.003c0-23.552 19.115-42.667 42.667-42.667s42.667 19.115 42.667 42.667v256c0 5.803-1.152 11.307-3.243 16.341s-5.163 9.728-9.216 13.781c-0.043 0.043-0.043 0.043-0.085 0.085-3.925 3.925-8.619 7.083-13.781 9.216-5.035 2.091-10.539 3.243-16.341 3.243h-256c-23.552 0-42.667-19.115-42.667-42.667s19.115-42.667 42.667-42.667zM230.997 85.334l225.835 225.835c16.683 16.683 16.683 43.691 0 60.331s-43.691 16.683-60.331 0l-225.835-225.835v153.003c0 23.552-19.115 42.667-42.667 42.667s-42.667-19.115-42.667-42.667v-256c0-23.552 19.115-42.667 42.667-42.667h256c23.552 0 42.667 19.115 42.667 42.667s-19.115 42.667-42.667 42.667z"/></svg>',
     minimize: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="currentColor"><path transform="translate(0, 960) scale(1, -1)" d="M700.331 554.667l225.835 225.835c16.683 16.683 16.683 43.691 0 60.331s-43.691 16.683-60.331 0l-225.835-225.835v153.003c0 23.552-19.115 42.667-42.667 42.667s-42.667-19.115-42.667-42.667v-256c0-5.803 1.152-11.307 3.243-16.341s5.163-9.728 9.216-13.781c0.043-0.043 0.043-0.043 0.085-0.085 3.925-3.925 8.619-7.083 13.781-9.216 5.035-2.091 10.539-3.243 16.341-3.243h256c23.552 0 42.667 19.115 42.667 42.667s-19.115 42.667-42.667 42.667zM158.165 12.502l225.835 225.835v-153.003c0-23.552 19.115-42.667 42.667-42.667s42.667 19.115 42.667 42.667v256c0 5.803-1.152 11.307-3.243 16.341s-5.163 9.728-9.216 13.781c-0.043 0.043-0.043 0.043-0.085 0.085-4.096 4.053-8.789 7.125-13.781 9.216-5.035 2.091-10.539 3.243-16.341 3.243h-256c-23.552 0-42.667-19.115-42.667-42.667s19.115-42.667 42.667-42.667h153.003l-225.835-225.835c-16.683-16.683-16.683-43.691 0-60.331s43.691-16.683 60.331 0z"/></svg>'
   };
-  var __defProp$1 = Object.defineProperty;
-  var __defProps$1 = Object.defineProperties;
-  var __getOwnPropDescs$1 = Object.getOwnPropertyDescriptors;
-  var __getOwnPropSymbols$1 = Object.getOwnPropertySymbols;
-  var __hasOwnProp$1 = Object.prototype.hasOwnProperty;
-  var __propIsEnum$1 = Object.prototype.propertyIsEnumerable;
-  var __defNormalProp$1 = (obj, key, value) => key in obj ? __defProp$1(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
-  var __spreadValues$1 = (a, b) => {
+  var __defProp$3 = Object.defineProperty;
+  var __defProps$2 = Object.defineProperties;
+  var __getOwnPropDescs$2 = Object.getOwnPropertyDescriptors;
+  var __getOwnPropSymbols$3 = Object.getOwnPropertySymbols;
+  var __hasOwnProp$3 = Object.prototype.hasOwnProperty;
+  var __propIsEnum$3 = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp$3 = (obj, key, value) => key in obj ? __defProp$3(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues$3 = (a, b) => {
     for (var prop in b || (b = {}))
-      if (__hasOwnProp$1.call(b, prop))
-        __defNormalProp$1(a, prop, b[prop]);
-    if (__getOwnPropSymbols$1)
-      for (var prop of __getOwnPropSymbols$1(b)) {
-        if (__propIsEnum$1.call(b, prop))
-          __defNormalProp$1(a, prop, b[prop]);
+      if (__hasOwnProp$3.call(b, prop))
+        __defNormalProp$3(a, prop, b[prop]);
+    if (__getOwnPropSymbols$3)
+      for (var prop of __getOwnPropSymbols$3(b)) {
+        if (__propIsEnum$3.call(b, prop))
+          __defNormalProp$3(a, prop, b[prop]);
       }
     return a;
   };
-  var __spreadProps$1 = (a, b) => __defProps$1(a, __getOwnPropDescs$1(b));
+  var __spreadProps$2 = (a, b) => __defProps$2(a, __getOwnPropDescs$2(b));
   const TOOLBAR_PINNED = Number.POSITIVE_INFINITY;
   const TOOLBAR_DEFAULT_PRIORITY = 20;
   const PRIORITY_BY_CLASS = [
@@ -341,7 +708,7 @@
     if (reserved + total <= available) {
       return [];
     }
-    const candidates = items.map((item, index) => __spreadProps$1(__spreadValues$1({}, item), { index })).filter((item) => item.priority !== TOOLBAR_PINNED).sort((a, b) => a.priority - b.priority || b.index - a.index);
+    const candidates = items.map((item, index) => __spreadProps$2(__spreadValues$3({}, item), { index })).filter((item) => item.priority !== TOOLBAR_PINNED).sort((a, b) => a.priority - b.priority || b.index - a.index);
     let used = reserved + moreWidth + total;
     const moved = [];
     for (const item of candidates) {
@@ -423,6 +790,763 @@
       img.decode().then(finish, finish);
     });
   }
+  const OPEN_THUMB_WAIT_MS = 300;
+  function whenImageHasPixels(img, ready, timeoutMs = OPEN_THUMB_WAIT_MS) {
+    var _a;
+    if (typeof img.decode !== "function" || img.complete && ((_a = img.naturalWidth) != null ? _a : 0) > 0) {
+      ready();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        ready();
+      }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    img.decode().then(finish, finish);
+  }
+  var __defProp$2 = Object.defineProperty;
+  var __defProps$1 = Object.defineProperties;
+  var __getOwnPropDescs$1 = Object.getOwnPropertyDescriptors;
+  var __getOwnPropSymbols$2 = Object.getOwnPropertySymbols;
+  var __hasOwnProp$2 = Object.prototype.hasOwnProperty;
+  var __propIsEnum$2 = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp$2 = (obj, key, value) => key in obj ? __defProp$2(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues$2 = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp$2.call(b, prop))
+        __defNormalProp$2(a, prop, b[prop]);
+    if (__getOwnPropSymbols$2)
+      for (var prop of __getOwnPropSymbols$2(b)) {
+        if (__propIsEnum$2.call(b, prop))
+          __defNormalProp$2(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps$1 = (a, b) => __defProps$1(a, __getOwnPropDescs$1(b));
+  const MOTION_SPRINGS = {
+    snap: { dampingRatio: 1, naturalFrequency: 28 },
+    glide: {
+      dampingRatio: SPRING_SETTLE_DAMPING,
+      naturalFrequency: SPRING_NATURAL_FREQUENCY
+    },
+    flight: { dampingRatio: 0.78, naturalFrequency: 13 },
+    flightY: { dampingRatio: 0.78, naturalFrequency: 10.4 },
+    flightScale: { dampingRatio: 1, naturalFrequency: 15 },
+    flightOut: { dampingRatio: 0.9, naturalFrequency: 16.9 },
+    flightOutY: { dampingRatio: 0.9, naturalFrequency: 13.5 },
+    flightScaleOut: { dampingRatio: 1, naturalFrequency: 19.5 },
+    bounce: { dampingRatio: 0.55, naturalFrequency: 18 },
+    drift: { dampingRatio: 1, naturalFrequency: 4 }
+  };
+  const SETTLE_FACTOR_1PCT = 6.64;
+  const MIN_NAV_SPEED_MS = 1;
+  function getNavSpring(speedMs) {
+    const seconds = Math.max(speedMs, MIN_NAV_SPEED_MS) / 1e3;
+    return {
+      dampingRatio: SPRING_SETTLE_DAMPING,
+      naturalFrequency: SETTLE_FACTOR_1PCT / seconds
+    };
+  }
+  const END_BUMP_VELOCITY = 0.9;
+  function getEndBumpVelocity(side, direction = "ltr", velocity = END_BUMP_VELOCITY) {
+    const physical = side === "next" ? -velocity : velocity;
+    return direction === "rtl" ? -physical : physical;
+  }
+  function getReleaseSpring(motion, speedMs) {
+    return motion === "reduced" ? getNavSpring(speedMs) : MOTION_SPRINGS.glide;
+  }
+  function getSpringSettleTime(config, band = 0.01, maxMs = 1e4) {
+    let state = { position: 0, velocity: 0 };
+    let last = 0;
+    for (let t = 1; t <= maxMs; t++) {
+      state = stepSpring(state, 1, 1, config);
+      if (Math.abs(state.position - 1) > band) {
+        last = t;
+      }
+    }
+    return last;
+  }
+  const LINEAR_REST_DELTA = 1e-3;
+  const LINEAR_REST_VELOCITY = 5e-5;
+  const LINEAR_MIN_MS = 16;
+  const LINEAR_MAX_MS = 6e3;
+  const LINEAR_TOLERANCE = 15e-4;
+  const linearCache = /* @__PURE__ */ new Map();
+  const bezierCache = /* @__PURE__ */ new Map();
+  function springKey(config) {
+    var _a, _b;
+    return `${(_a = config.dampingRatio) != null ? _a : SPRING_SETTLE_DAMPING}/${(_b = config.naturalFrequency) != null ? _b : SPRING_NATURAL_FREQUENCY}`;
+  }
+  function sampleUnitStep(config) {
+    const samples = [[0, 0]];
+    let state = { position: 0, velocity: 0 };
+    let t = 0;
+    while (t < LINEAR_MAX_MS) {
+      state = stepSpring(state, 1, 1, config);
+      t++;
+      samples.push([t, state.position]);
+      if (t > LINEAR_MIN_MS && Math.abs(state.position - 1) < LINEAR_REST_DELTA && Math.abs(state.velocity) < LINEAR_REST_VELOCITY) {
+        break;
+      }
+    }
+    const duration = t;
+    return {
+      points: samples.map(([time, p]) => [time / duration, p]),
+      duration
+    };
+  }
+  function simplify(points, tolerance) {
+    if (points.length < 3) {
+      return points;
+    }
+    const a = points[0];
+    const b = points[points.length - 1];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy) || 1;
+    let farthest = 0;
+    let index = 0;
+    for (let i = 1; i < points.length - 1; i++) {
+      const p = points[i];
+      const d = Math.abs(dy * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / length;
+      if (d > farthest) {
+        farthest = d;
+        index = i;
+      }
+    }
+    if (farthest > tolerance) {
+      const left = simplify(points.slice(0, index + 1), tolerance);
+      const right = simplify(points.slice(index), tolerance);
+      return left.slice(0, -1).concat(right);
+    }
+    return [a, b];
+  }
+  function round(n, decimals) {
+    const f = 10 ** decimals;
+    return Math.round(n * f) / f;
+  }
+  function springToLinear(config) {
+    const key = springKey(config);
+    const cached = linearCache.get(key);
+    if (cached) {
+      return cached;
+    }
+    const { points, duration } = sampleUnitStep(config);
+    const stops = simplify(points, LINEAR_TOLERANCE);
+    const parts = stops.map(([x, y], i) => {
+      if (i === 0) {
+        return "0";
+      }
+      if (i === stops.length - 1) {
+        return "1";
+      }
+      return `${round(y, 4)} ${round(x * 100, 2)}%`;
+    });
+    const result = {
+      easing: `linear(${parts.join(", ")})`,
+      duration,
+      stops: stops.length
+    };
+    linearCache.set(key, result);
+    return result;
+  }
+  function bezierY(x, x1, y1, x2, y2) {
+    let lo = 0;
+    let hi = 1;
+    let t = x;
+    for (let i = 0; i < 24; i++) {
+      const u2 = 1 - t;
+      const xt = 3 * u2 * u2 * t * x1 + 3 * u2 * t * t * x2 + t * t * t;
+      if (xt < x) {
+        lo = t;
+      } else {
+        hi = t;
+      }
+      t = (lo + hi) / 2;
+    }
+    const u = 1 - t;
+    return 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t;
+  }
+  const BEZIER_FIT_PROBES = 32;
+  function springToCubicBezier(config) {
+    const key = springKey(config);
+    const cached = bezierCache.get(key);
+    if (cached) {
+      return cached;
+    }
+    const { points, duration } = sampleUnitStep(config);
+    const probes = [];
+    for (let i = 1; i < BEZIER_FIT_PROBES; i++) {
+      const x = i / BEZIER_FIT_PROBES;
+      const p = points[Math.round(x * (points.length - 1))];
+      probes.push([x, p[1]]);
+    }
+    const error = (x1, y1, x2, y2) => {
+      let worst = 0;
+      for (const [x, y] of probes) {
+        worst = Math.max(worst, Math.abs(bezierY(x, x1, y1, x2, y2) - y));
+        if (worst > best) {
+          break;
+        }
+      }
+      return worst;
+    };
+    let best = Infinity;
+    let bx1 = 0;
+    let by1 = 0;
+    let bx2 = 1;
+    let by2 = 1;
+    const search = (x1s, y1s, x2s, y2s) => {
+      for (const x1 of x1s) {
+        for (const y1 of y1s) {
+          for (const x2 of x2s) {
+            for (const y2 of y2s) {
+              const e = error(x1, y1, x2, y2);
+              if (e < best) {
+                best = e;
+                bx1 = x1;
+                by1 = y1;
+                bx2 = x2;
+                by2 = y2;
+              }
+            }
+          }
+        }
+      }
+    };
+    const range = (from, to, step, lo = -Infinity, hi = Infinity) => {
+      const out = [];
+      for (let v = from; v <= to + 1e-9; v += step) {
+        out.push(round(Math.min(Math.max(v, lo), hi), 3));
+      }
+      return out;
+    };
+    search(
+      range(0, 1, 0.1),
+      range(0, 1.6, 0.1),
+      range(0, 1, 0.1),
+      range(0, 1.6, 0.1)
+    );
+    search(
+      range(bx1 - 0.1, bx1 + 0.1, 0.02, 0, 1),
+      range(by1 - 0.1, by1 + 0.1, 0.02),
+      range(bx2 - 0.1, bx2 + 0.1, 0.02, 0, 1),
+      range(by2 - 0.1, by2 + 0.1, 0.02)
+    );
+    const result = {
+      easing: `cubic-bezier(${bx1}, ${by1}, ${bx2}, ${by2})`,
+      duration
+    };
+    bezierCache.set(key, result);
+    return result;
+  }
+  function getSpringEasing(config, supportsLinear) {
+    if (supportsLinear) {
+      const { easing, duration } = springToLinear(config);
+      return { easing, duration };
+    }
+    return springToCubicBezier(config);
+  }
+  let motionTimeScale = 1;
+  function getMotionTimeScale() {
+    return motionTimeScale;
+  }
+  let motionHandOff = true;
+  function getMotionHandOff() {
+    return motionHandOff;
+  }
+  let springObserver;
+  function getSpringObserver() {
+    return springObserver;
+  }
+  function springTimeAt(config, progress, maxMs = 1e4) {
+    if (progress <= 0) {
+      return 0;
+    }
+    let state = { position: 0, velocity: 0 };
+    for (let t = 1; t <= maxMs; t++) {
+      state = stepSpring(state, 1, 1, config);
+      if (state.position >= progress) {
+        return t;
+      }
+    }
+    return maxMs;
+  }
+  const SCALE_REST = { restDelta: 5e-4, restVelocity: 1e-5 };
+  const CLOSE_THROW_MIN_TRAVEL = 0.35;
+  const CLOSE_THROW_END_SCALE = 0.6;
+  function getCloseFlightTracks(input) {
+    const { from, velocity, viewportHeight } = input;
+    let target = input.target;
+    let fade = false;
+    if (!target) {
+      fade = true;
+      const minTravel = CLOSE_THROW_MIN_TRAVEL * viewportHeight;
+      const throwY = project(velocity.y);
+      const directionY = Math.sign(throwY || from.y || 1);
+      const travelY = Math.max(Math.abs(throwY), minTravel) * directionY;
+      target = {
+        x: from.x + project(velocity.x),
+        y: from.y + travelY,
+        scaleX: CLOSE_THROW_END_SCALE,
+        scaleY: CLOSE_THROW_END_SCALE
+      };
+    }
+    const scaleVelocity = 0;
+    return {
+      tracks: [
+        __spreadProps$1(__spreadValues$2({}, MOTION_SPRINGS.flightOut), {
+          from: from.x,
+          velocity: velocity.x,
+          target: target.x
+        }),
+        __spreadProps$1(__spreadValues$2({}, MOTION_SPRINGS.flightOutY), {
+          from: from.y,
+          velocity: velocity.y,
+          target: target.y
+        }),
+        __spreadProps$1(__spreadValues$2(__spreadValues$2({}, MOTION_SPRINGS.flightScaleOut), SCALE_REST), {
+          from: from.scale,
+          velocity: scaleVelocity,
+          target: target.scaleX
+        }),
+        __spreadProps$1(__spreadValues$2(__spreadValues$2({}, MOTION_SPRINGS.flightScaleOut), SCALE_REST), {
+          from: from.scale,
+          velocity: scaleVelocity,
+          target: target.scaleY
+        })
+      ],
+      fade
+    };
+  }
+  function getFlightProgress(value, from, target) {
+    if (from === target) {
+      return 1;
+    }
+    const progress = (value - from) / (target - from);
+    return Math.min(Math.max(progress, 0), 1);
+  }
+  function getOpenFlightTracks(from) {
+    return [
+      __spreadProps$1(__spreadValues$2({}, MOTION_SPRINGS.flight), { from: from.x, velocity: 0, target: 0 }),
+      __spreadProps$1(__spreadValues$2({}, MOTION_SPRINGS.flightY), { from: from.y, velocity: 0, target: 0 }),
+      __spreadProps$1(__spreadValues$2(__spreadValues$2({}, MOTION_SPRINGS.flightScale), SCALE_REST), {
+        from: from.scaleX,
+        velocity: 0,
+        target: 1
+      }),
+      __spreadProps$1(__spreadValues$2(__spreadValues$2({}, MOTION_SPRINGS.flightScale), SCALE_REST), {
+        from: from.scaleY,
+        velocity: 0,
+        target: 1
+      })
+    ];
+  }
+  function getBoxFlightTracks(boxes, springX, springY) {
+    const tracks = [];
+    boxes.forEach((box) => {
+      tracks.push(
+        __spreadProps$1(__spreadValues$2({}, springX), {
+          from: box.from.x,
+          velocity: box.velocity.x,
+          target: box.target.x
+        }),
+        __spreadProps$1(__spreadValues$2({}, springY), {
+          from: box.from.y,
+          velocity: box.velocity.y,
+          target: box.target.y
+        })
+      );
+    });
+    return tracks;
+  }
+  function getOpenBoxStates(shifts) {
+    return shifts.map((shift) => ({
+      from: { x: shift.x, y: shift.y },
+      velocity: { x: 0, y: 0 },
+      target: { x: 0, y: 0 }
+    }));
+  }
+  let openFlightDuration;
+  function getOpenFlightDuration() {
+    if (openFlightDuration === void 0) {
+      openFlightDuration = Math.max(
+        getSpringSettleTime(MOTION_SPRINGS.flight),
+        getSpringSettleTime(MOTION_SPRINGS.flightY),
+        getSpringSettleTime(MOTION_SPRINGS.flightScale)
+      );
+    }
+    return openFlightDuration;
+  }
+  function getFlightStateAt(tracks, tMs) {
+    const states = tracks.map(
+      (track) => springStateAt(track.from, track.velocity, track.target, track, tMs)
+    );
+    return {
+      values: states.map((s) => s.position),
+      velocities: states.map((s) => s.velocity)
+    };
+  }
+  const FLIGHT_SHADOW = {
+    /** The peak opacity of the open flight's shadow. */
+    openPeak: 0.85,
+    /** The peak of the close flight's shadow: it leaves a little lighter. */
+    closePeak: 0.7
+  };
+  function getFlightShadowOpacity(progress, closing = false) {
+    const p = Math.min(Math.max(progress, 0), 1);
+    const peak = closing ? FLIGHT_SHADOW.closePeak : FLIGHT_SHADOW.openPeak;
+    return Math.sin(Math.PI * p) * peak;
+  }
+  const REFIT_MIN_TRAVEL_PX = 1;
+  const REFIT_MIN_SCALE_CHANGE = 5e-3;
+  const REFIT_REST_VELOCITY = { x: 0, y: 0, scale: 0 };
+  function isRect(rect) {
+    return Number.isFinite(rect.left) && Number.isFinite(rect.top) && Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0;
+  }
+  function getRefitPose(from, to) {
+    if (!isRect(from) || !isRect(to)) {
+      return null;
+    }
+    return {
+      x: from.left + from.width / 2 - (to.left + to.width / 2),
+      y: from.top + from.height / 2 - (to.top + to.height / 2),
+      scale: from.width / to.width
+    };
+  }
+  function isRefitNeeded(pose) {
+    return Math.abs(pose.x) >= REFIT_MIN_TRAVEL_PX || Math.abs(pose.y) >= REFIT_MIN_TRAVEL_PX || Math.abs(pose.scale - 1) >= REFIT_MIN_SCALE_CHANGE;
+  }
+  function getRefitRect(rest, pose) {
+    const width = rest.width * pose.scale;
+    const height = rest.height * pose.scale;
+    return {
+      left: rest.left + rest.width / 2 + pose.x - width / 2,
+      top: rest.top + rest.height / 2 + pose.y - height / 2,
+      width,
+      height
+    };
+  }
+  function getRefitTracks(pose, velocity = REFIT_REST_VELOCITY) {
+    return [
+      __spreadProps$1(__spreadValues$2({}, MOTION_SPRINGS.glide), {
+        from: pose.x,
+        velocity: velocity.x,
+        target: 0
+      }),
+      __spreadProps$1(__spreadValues$2({}, MOTION_SPRINGS.glide), {
+        from: pose.y,
+        velocity: velocity.y,
+        target: 0
+      }),
+      __spreadProps$1(__spreadValues$2(__spreadValues$2({}, MOTION_SPRINGS.glide), SCALE_REST), {
+        from: pose.scale,
+        velocity: velocity.scale,
+        target: 1
+      })
+    ];
+  }
+  function retargetRefit(tracks, tMs, prevRest, nextRest) {
+    const [sx, sy, ss] = tracks.map(
+      (track) => springStateAt(track.from, track.velocity, track.target, track, tMs)
+    );
+    const visual = getRefitRect(prevRest, {
+      x: sx.position,
+      y: sy.position,
+      scale: ss.position
+    });
+    const pose = getRefitPose(visual, nextRest);
+    if (!pose) {
+      return null;
+    }
+    return {
+      pose,
+      velocity: {
+        x: sx.velocity,
+        y: sy.velocity,
+        scale: ss.velocity * prevRest.width / nextRest.width
+      }
+    };
+  }
+  let flightChromeEnterMs;
+  function getFlightChromeEnterMs(enterAt = 0.65) {
+    if (enterAt === 0.65) {
+      if (flightChromeEnterMs === void 0) {
+        flightChromeEnterMs = springTimeAt(
+          MOTION_SPRINGS.flightScale,
+          enterAt
+        );
+      }
+      return flightChromeEnterMs;
+    }
+    return springTimeAt(MOTION_SPRINGS.flightScale, enterAt);
+  }
+  let closeFlightDuration;
+  function getCloseFlightDuration() {
+    if (closeFlightDuration === void 0) {
+      closeFlightDuration = Math.max(
+        getSpringSettleTime(MOTION_SPRINGS.flightOut),
+        getSpringSettleTime(MOTION_SPRINGS.flightOutY),
+        getSpringSettleTime(MOTION_SPRINGS.flightScaleOut)
+      );
+    }
+    return closeFlightDuration;
+  }
+  const CHROME_CHOREOGRAPHY = {
+    /** The chrome enters once the open flight has come this far. */
+    enterAt: 0.65,
+    /** The strip rises a little and fades in, its first thumbs one after another, each rising too. */
+    strip: { staggerMs: 12 },
+    /** On close everything leaves together, this much faster, before the flight. */
+    exitScale: 0.6,
+    /** Reduced motion: the controls only fade, this long. */
+    reducedFadeMs: 120
+  };
+  const OPEN_FLIGHT_EASING = "cubic-bezier(0, 0, 0.25, 1)";
+  function getChromeTiming(openMs, motion = "full", timeAt = (progress) => progress) {
+    const c = CHROME_CHOREOGRAPHY;
+    const enterDelayMs = Math.max(0, Math.round(openMs * timeAt(c.enterAt)));
+    if (motion === "reduced") {
+      return {
+        enterDelayMs,
+        durationMs: c.reducedFadeMs,
+        exitMs: c.reducedFadeMs,
+        staggerMs: 0,
+        travels: false
+      };
+    }
+    const durationMs = getSpringSettleTime(MOTION_SPRINGS.snap);
+    return {
+      enterDelayMs,
+      durationMs,
+      exitMs: Math.round(durationMs * c.exitScale),
+      staggerMs: c.strip.staggerMs,
+      travels: true
+    };
+  }
+  const KEYWORDS = {
+    linear: [0, 0, 1, 1],
+    ease: [0.25, 0.1, 0.25, 1],
+    "ease-in": [0.42, 0, 1, 1],
+    "ease-out": [0, 0, 0.58, 1],
+    "ease-in-out": [0.42, 0, 0.58, 1]
+  };
+  function parseCssEasing(easing) {
+    const key = easing.trim().toLowerCase();
+    if (KEYWORDS[key]) {
+      return KEYWORDS[key];
+    }
+    const match = /^cubic-bezier\(\s*([^)]+)\)$/.exec(key);
+    if (!match) {
+      return null;
+    }
+    const parts = match[1].split(",").map((p) => parseFloat(p));
+    if (parts.length !== 4 || parts.some((p) => !Number.isFinite(p))) {
+      return null;
+    }
+    return [parts[0], parts[1], parts[2], parts[3]];
+  }
+  const bezierAt = (t, a, b) => {
+    const u = 1 - t;
+    return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t;
+  };
+  function bezierTimeAt(progress, bezier) {
+    const [x1, y1, x2, y2] = bezier;
+    const target = Math.max(0, Math.min(progress, 1));
+    if (target <= 0) {
+      return 0;
+    }
+    if (target >= 1 || bezierAt(1, y1, y2) < target) {
+      return 1;
+    }
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 32; i++) {
+      const mid = (lo + hi) / 2;
+      if (bezierAt(mid, y1, y2) < target) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return bezierAt((lo + hi) / 2, x1, x2);
+  }
+  function cssEasingTimeAt(easing) {
+    const bezier = parseCssEasing(easing);
+    if (!bezier) {
+      return (progress) => Math.max(0, Math.min(progress, 1));
+    }
+    return (progress) => bezierTimeAt(progress, bezier);
+  }
+  const SPINNER_DELAY_MS = 300;
+  const CACHED_LOAD_MS = 16;
+  function getArrival(appendedAt, loadedAt, motion = "full") {
+    if (loadedAt - appendedAt <= CACHED_LOAD_MS) {
+      return { fade: false, durationMs: 0 };
+    }
+    return {
+      fade: true,
+      durationMs: motion === "reduced" ? CHROME_CHOREOGRAPHY.reducedFadeMs : getSpringSettleTime(MOTION_SPRINGS.snap)
+    };
+  }
+  function getPlaceholderBox(size, containerWidth, containerHeight) {
+    if (!size || !(size.width > 0) || !(size.height > 0) || !(containerWidth > 0) || !(containerHeight > 0)) {
+      return null;
+    }
+    const box = fitImageSize(size, containerWidth, containerHeight);
+    return box.width > 0 && box.height > 0 ? box : null;
+  }
+  const COUNTER_ROW_EM = 1.25;
+  function clamp(value, lo, hi) {
+    return Math.min(hi, Math.max(lo, value));
+  }
+  function format(value) {
+    return Math.round(value * 1e4) / 1e4 || 0;
+  }
+  function getCounterRoll(travel, motion = "full") {
+    const { from, to } = travel;
+    if (motion === "reduced" || travel.travel === 0 || to === from) {
+      return {
+        numbers: [motion === "reduced" ? travel.index : from],
+        offset: 0
+      };
+    }
+    const t = clamp(Math.abs(travel.travel), 0, 1);
+    if (travel.travel > 0) {
+      return { numbers: [from, to], offset: format(t) };
+    }
+    return { numbers: [to, from], offset: format(1 - t) };
+  }
+  function getCounterRollTransform(offset) {
+    return `translate3d(0, ${format(-offset * COUNTER_ROW_EM)}em, 0)`;
+  }
+  var __defProp$1 = Object.defineProperty;
+  var __getOwnPropSymbols$1 = Object.getOwnPropertySymbols;
+  var __hasOwnProp$1 = Object.prototype.hasOwnProperty;
+  var __propIsEnum$1 = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp$1 = (obj, key, value) => key in obj ? __defProp$1(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues$1 = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp$1.call(b, prop))
+        __defNormalProp$1(a, prop, b[prop]);
+    if (__getOwnPropSymbols$1)
+      for (var prop of __getOwnPropSymbols$1(b)) {
+        if (__propIsEnum$1.call(b, prop))
+          __defNormalProp$1(a, prop, b[prop]);
+      }
+    return a;
+  };
+  const REST_DELTA = 1e-3;
+  const REST_VELOCITY = 5e-5;
+  function indexAtPosition(position) {
+    return Math.round(position);
+  }
+  function createPosition(options) {
+    var _a;
+    const motion = (_a = options.motion) != null ? _a : "full";
+    let state = {
+      position: options.index,
+      velocity: 0,
+      target: options.index,
+      index: options.index,
+      phase: "rest"
+    };
+    let spring = getNavSpring(options.speed);
+    const set = (next) => {
+      state = __spreadValues$1(__spreadValues$1({}, state), next);
+      return state;
+    };
+    return {
+      get state() {
+        return state;
+      },
+      navigate(target, config) {
+        spring = config != null ? config : getNavSpring(options.speed);
+        if (state.phase === "held") {
+          return set({ target });
+        }
+        return set({ target, phase: "flight" });
+      },
+      grab() {
+        return set({ phase: "held", velocity: 0 });
+      },
+      move(position) {
+        if (state.phase !== "held") {
+          return state;
+        }
+        const index = indexAtPosition(position);
+        return set({ position, index });
+      },
+      release(target, velocity) {
+        spring = getReleaseSpring(motion, options.speed);
+        return set({ target, velocity, phase: "flight" });
+      },
+      jump(target) {
+        return set({
+          position: target,
+          velocity: 0,
+          target,
+          index: target,
+          phase: "rest"
+        });
+      },
+      sample(stepMs = 8) {
+        if (state.phase !== "flight") {
+          return {
+            duration: 0,
+            times: [0],
+            positions: [state.position]
+          };
+        }
+        return sampleRelease(
+          state.position,
+          state.velocity,
+          state.target,
+          spring,
+          {
+            stepMs,
+            restDelta: REST_DELTA,
+            restVelocity: REST_VELOCITY
+          }
+        );
+      },
+      step(dtMs) {
+        if (state.phase !== "flight") {
+          return { state, committed: null, settled: false };
+        }
+        const before = state.index;
+        const next = stepSpring(
+          { position: state.position, velocity: state.velocity },
+          state.target,
+          dtMs,
+          spring
+        );
+        const settled = isSpringSettled(
+          next,
+          state.target,
+          REST_DELTA,
+          REST_VELOCITY
+        );
+        const position = settled ? state.target : next.position;
+        const index = indexAtPosition(position);
+        set({
+          position,
+          velocity: settled ? 0 : next.velocity,
+          index,
+          phase: settled ? "rest" : "flight"
+        });
+        return {
+          state,
+          committed: index !== before ? index : null,
+          settled
+        };
+      }
+    };
+  }
   const VELOCITY_WINDOW_MS = 100;
   const MIN_DISPLACEMENT = 1;
   const MIN_WINDOW_SPAN_MS = 5;
@@ -446,6 +1570,17 @@
       x: Math.abs(dx) > MIN_DISPLACEMENT ? dx / dt : 0,
       y: Math.abs(dy) > MIN_DISPLACEMENT ? dy / dt : 0
     };
+  }
+  let linearEasingSupport;
+  function supportsLinearEasing() {
+    if (linearEasingSupport === void 0) {
+      linearEasingSupport = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("transition-timing-function", "linear(0, 1)");
+    }
+    return linearEasingSupport;
+  }
+  function getSpringTransition(spring) {
+    const config = typeof spring === "string" ? MOTION_SPRINGS[spring] : spring;
+    return getSpringEasing(config, supportsLinearEasing());
   }
   const lGEvents = {
     afterAppendSlide: "lgAfterAppendSlide",
@@ -507,6 +1642,7 @@
     hideControlOnEnd: false,
     mousewheel: false,
     direction: "ltr",
+    motion: "auto",
     getCaptionFromTitleOrAlt: true,
     appendSubHtmlTo: ".lg-sub-html",
     subHtmlSelectorRelative: false,
@@ -540,7 +1676,11 @@
       controls: false,
       showCloseIcon: false,
       download: false,
-      showGestureButtons: false
+      showGestureButtons: false,
+      // The thumbnail plugin's size on a phone: more thumbnails in the
+      // strip, less of the stage taken.
+      thumbWidth: 60,
+      thumbHeight: "48px"
     },
     plugins: [],
     strings: {
@@ -678,9 +1818,9 @@
       if (typeof MutationObserver === "function") {
         this.mutationObserver = new MutationObserver((records) => {
           if (records.some(
-            (record) => {
+            (record2) => {
               var _a, _b;
-              return !((_b = (_a = record.target).closest) == null ? void 0 : _b.call(
+              return !((_b = (_a = record2.target).closest) == null ? void 0 : _b.call(
                 _a,
                 ".lg-toolbar-menu"
               ));
@@ -891,30 +2031,294 @@
     });
   }
   const MAX_FRAME_MS = 64;
-  function runSprings(tracks, onFrame, onDone) {
+  const SAMPLE_STEP_MS = 8;
+  function canHandOff(handOff) {
+    return !!handOff && getMotionHandOff() && typeof Element !== "undefined" && typeof Element.prototype.animate === "function" && handOff.elements.some((el) => !!el);
+  }
+  const SHADE = "--lg-shade";
+  function canAnimateShade() {
+    const css = globalThis.CSS;
+    return typeof (css == null ? void 0 : css.registerProperty) === "function";
+  }
+  function record(handOff, frames, times, render) {
+    const els = handOff.elements.filter((el) => !!el);
+    const lists = els.map(() => []);
+    const duration = times[times.length - 1] || 1;
+    frames.forEach((frame, k) => {
+      render(frame);
+      els.forEach((el, i) => {
+        lists[i].push({
+          offset: times[k] / duration,
+          transform: el.style.transform,
+          opacity: el.style.opacity,
+          [SHADE]: el.style.getPropertyValue(SHADE)
+        });
+      });
+    });
+    render(frames[0]);
+    return els.map((el, i) => {
+      const keyframes = lists[i];
+      const hasTransform = keyframes.some((k) => k.transform);
+      const hasOpacity = keyframes.some((k) => k.opacity);
+      const hasShade = canAnimateShade() && keyframes.some((k) => k[SHADE]);
+      return {
+        el,
+        keyframes: keyframes.map((k) => {
+          const frame = { offset: k.offset };
+          if (hasTransform) {
+            frame.transform = k.transform || "none";
+          }
+          if (hasOpacity) {
+            frame.opacity = k.opacity || "1";
+          }
+          if (hasShade) {
+            frame[SHADE] = k[SHADE] || "0";
+          }
+          return frame;
+        })
+      };
+    });
+  }
+  function settleStyles(recorded) {
+    recorded.forEach(({ el }) => {
+      void getComputedStyle(el).transform;
+    });
+  }
+  function animate(recorded, duration) {
+    return recorded.map(({ el, keyframes }) => {
+      const animation = el.animate(keyframes, {
+        duration,
+        easing: "linear",
+        fill: "forwards"
+      });
+      animation.playbackRate = getMotionTimeScale();
+      return animation;
+    });
+  }
+  function currentTimeOf(animations) {
+    var _a;
+    const time = (_a = animations[0]) == null ? void 0 : _a.currentTime;
+    return typeof time === "number" ? time : 0;
+  }
+  function sampleTracks(tracks) {
+    let states = tracks.map((t) => ({
+      position: t.from,
+      velocity: t.velocity
+    }));
+    const times = [0];
+    const frames = [states.map((s) => s.position)];
+    let elapsed = 0;
+    const settled = () => states.every(
+      (s, i) => isSpringSettled(
+        s,
+        tracks[i].target,
+        tracks[i].restDelta,
+        tracks[i].restVelocity
+      )
+    );
+    while (!settled() && elapsed < 5e3) {
+      const step = sampleStepAt(elapsed, SAMPLE_STEP_MS);
+      states = states.map(
+        (s, i) => stepSpring(s, tracks[i].target, step, tracks[i])
+      );
+      elapsed += step;
+      times.push(elapsed);
+      frames.push(states.map((s) => s.position));
+    }
+    frames[frames.length - 1] = tracks.map((t) => t.target);
+    return { duration: elapsed, times, frames };
+  }
+  function valuesAt(frames, times, tMs) {
+    let hi = 1;
+    while (hi < times.length - 1 && times[hi] < tMs) {
+      hi++;
+    }
+    const lo = Math.max(hi - 1, 0);
+    const span = times[hi] - times[lo];
+    const f = span > 0 ? Math.max(0, Math.min((tMs - times[lo]) / span, 1)) : 0;
+    return frames[lo].map((v, i) => v + (frames[hi][i] - v) * f);
+  }
+  function runSprings(tracks, onFrame, onDone, handOff) {
+    if (canHandOff(handOff)) {
+      const { duration, times, frames } = sampleTracks(tracks);
+      if (frames.length > 1) {
+        const recorded = record(handOff, frames, times, onFrame);
+        const animations = animate(recorded, duration);
+        let done = false;
+        let raf2 = 0;
+        const onTick = handOff.onTick;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          cancelAnimationFrame(raf2);
+          const last2 = frames[frames.length - 1];
+          onTick == null ? void 0 : onTick(last2);
+          onFrame(last2);
+          animations.forEach((a) => a.cancel());
+          settleStyles(recorded);
+          onDone == null ? void 0 : onDone();
+        };
+        const tick = () => {
+          var _a;
+          if (done) {
+            return;
+          }
+          const values = valuesAt(
+            frames,
+            times,
+            currentTimeOf(animations)
+          );
+          onTick == null ? void 0 : onTick(values);
+          (_a = getSpringObserver()) == null ? void 0 : _a({
+            positions: values,
+            velocities: values.map(() => 0),
+            targets: tracks.map((t) => t.target),
+            settled: false
+          });
+          raf2 = requestAnimationFrame(tick);
+        };
+        if (onTick || getSpringObserver()) {
+          raf2 = requestAnimationFrame(tick);
+        }
+        animations[0].onfinish = finish;
+        return () => {
+          if (done) {
+            return duration;
+          }
+          done = true;
+          cancelAnimationFrame(raf2);
+          const elapsed2 = currentTimeOf(animations);
+          const values = valuesAt(frames, times, elapsed2);
+          animations.forEach((a) => a.cancel());
+          onFrame(values);
+          settleStyles(recorded);
+          return elapsed2;
+        };
+      }
+    }
     let raf = 0;
     let last = Date.now();
+    let elapsed = 0;
     const states = tracks.map((t) => ({
       position: t.from,
       velocity: t.velocity
     }));
     const frame = () => {
+      var _a, _b;
       const now = Date.now();
-      const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS);
+      const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS) * getMotionTimeScale();
       last = now;
+      elapsed += dt;
       let settled = true;
       tracks.forEach((t, i) => {
         states[i] = stepSpring(states[i], t.target, dt, t);
-        if (!isSpringSettled(states[i], t.target)) {
+        if (!isSpringSettled(
+          states[i],
+          t.target,
+          t.restDelta,
+          t.restVelocity
+        )) {
           settled = false;
         }
       });
       if (settled) {
-        onFrame(tracks.map((t) => t.target));
+        const targets = tracks.map((t) => t.target);
+        (_a = handOff == null ? void 0 : handOff.onTick) == null ? void 0 : _a.call(handOff, targets);
+        onFrame(targets);
         onDone == null ? void 0 : onDone();
         return;
       }
-      onFrame(states.map((s) => s.position));
+      const positions = states.map((s) => s.position);
+      (_b = handOff == null ? void 0 : handOff.onTick) == null ? void 0 : _b.call(handOff, positions);
+      onFrame(positions);
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      return elapsed;
+    };
+  }
+  function runPositionFlight(position, onStep, onDone, handOff) {
+    if (canHandOff(handOff)) {
+      const { duration, times, positions } = position.sample(SAMPLE_STEP_MS);
+      if (positions.length > 1) {
+        const recorded = record(handOff, positions, times, handOff.render);
+        const animations = animate(recorded, duration);
+        let raf2 = 0;
+        let done = false;
+        let lastTime = 0;
+        const sync = () => {
+          const time = currentTimeOf(animations);
+          const dt = time - lastTime;
+          lastTime = time;
+          if (dt <= 0) {
+            return null;
+          }
+          const step = position.step(dt);
+          onStep(step);
+          return step;
+        };
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          cancelAnimationFrame(raf2);
+          const remaining = duration - lastTime;
+          if (remaining > 0 && position.state.phase === "flight") {
+            const step = position.step(remaining);
+            onStep(step);
+          }
+          if (position.state.phase === "flight") {
+            onStep(position.step(SAMPLE_STEP_MS));
+          }
+          handOff.render(positions[positions.length - 1]);
+          animations.forEach((a) => a.cancel());
+          settleStyles(recorded);
+          onDone == null ? void 0 : onDone();
+        };
+        const loop = () => {
+          if (done) {
+            return;
+          }
+          const step = sync();
+          if (step && (step.settled || step.state.phase !== "flight")) {
+            finish();
+            return;
+          }
+          raf2 = requestAnimationFrame(loop);
+        };
+        animations[0].onfinish = finish;
+        raf2 = requestAnimationFrame(loop);
+        return () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          cancelAnimationFrame(raf2);
+          sync();
+          animations.forEach((a) => a.cancel());
+          handOff.render(position.state.position);
+          settleStyles(recorded);
+        };
+      }
+    }
+    let raf = 0;
+    let last = Date.now();
+    const frame = () => {
+      const now = Date.now();
+      const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS) * getMotionTimeScale();
+      last = now;
+      const step = position.step(dt);
+      handOff == null ? void 0 : handOff.render(step.state.position);
+      onStep(step);
+      if (step.settled || step.state.phase !== "flight") {
+        onDone == null ? void 0 : onDone();
+        return;
+      }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -1271,7 +2675,8 @@
     "fbHtml",
     "disqusIdentifier",
     "disqusUrl",
-    "lgSize"
+    "lgSize",
+    "focalPoint"
   ];
   function convertToData(attr) {
     if (attr === "href") {
@@ -1304,10 +2709,10 @@
      * Fit the media's original size into the container. The size comes from
      * the element's `data-lg-size` attribute, then the item's `lgSize`
      * field, then `defaultLgSize`. Used for the zoom-from-origin animation.
+     * A dynamic gallery's item has no element: the item's size alone.
      */
     getSize(el, container, spacing = 0, defaultLgSize, itemLgSize) {
-      const LGel = $LG(el);
-      const lgSize = LGel.attr("data-lg-size") || itemLgSize || defaultLgSize;
+      const lgSize = el && $LG(el).attr("data-lg-size") || itemLgSize || defaultLgSize;
       const parsed = parseImageSize(lgSize, window.innerWidth);
       if (!parsed) {
         return;
@@ -1323,7 +2728,7 @@
      * @param {jQuery Element}
      * @returns {String} Transform CSS string
      */
-    getTransform(el, container, top, bottom, imageSize) {
+    measureOrigin(el, container, top, bottom, imageSize) {
       if (!imageSize || imageSize.width <= 0 || imageSize.height <= 0) {
         return;
       }
@@ -1342,7 +2747,7 @@
       if (!isUsableOriginRect(triggerRect)) {
         return;
       }
-      return getOriginTransform({
+      return {
         triggerRect,
         containerRect: {
           left: containerRect.left,
@@ -1355,7 +2760,15 @@
         top,
         bottom,
         imageSize
-      });
+      };
+    },
+    getOriginPose(el, container, top, bottom, imageSize) {
+      const input = this.measureOrigin(el, container, top, bottom, imageSize);
+      return input ? getOriginPose(input) : void 0;
+    },
+    getTransform(el, container, top, bottom, imageSize) {
+      const input = this.measureOrigin(el, container, top, bottom, imageSize);
+      return input ? getOriginTransform(input) : void 0;
     },
     getIframeMarkup(iframeWidth, iframeHeight, iframeMaxWidth, iframeMaxHeight, src, iframeTitle) {
       const title = iframeTitle ? 'title="' + iframeTitle + '"' : "";
@@ -1562,6 +2975,28 @@
     return a;
   };
   var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
+  function writeSlideStyle(el, style) {
+    if (!el) {
+      return;
+    }
+    el.style.transform = style.transform;
+    el.style.opacity = String(style.opacity);
+    if (style.shade !== void 0) {
+      el.style.setProperty("--lg-shade", String(style.shade));
+    }
+    if (style.inner !== void 0) {
+      const wrap = el.querySelector(".lg-img-wrap");
+      if (wrap) {
+        wrap.style.transform = style.inner;
+      }
+    }
+  }
+  function innerWraps(mode, slides) {
+    if (!hasInnerFrame(mode)) {
+      return [];
+    }
+    return slides.map((el) => el == null ? void 0 : el.querySelector(".lg-img-wrap")).filter((wrap) => !!wrap);
+  }
   let lgId = 0;
   class LightGallery {
     constructor(element, options) {
@@ -1577,6 +3012,17 @@
       this.bodyPaddingRight = 0;
       this.isDummyImageRemoved = false;
       this.dragOrSwipeEnabled = false;
+      this.openFlightLanded = [];
+      this.openFlightBoxes = [];
+      this.closeFlightBoxes = [];
+      this.dragBase = 0;
+      this.captionIndex = -1;
+      this.counterRoll = null;
+      this.counterRollNumbers = "";
+      this.appendedAt = /* @__PURE__ */ new Map();
+      this.loadTimers = /* @__PURE__ */ new Map();
+      this.placeholderTimers = /* @__PURE__ */ new Map();
+      this.positionListeners = [];
       this.mediaContainerPosition = {
         top: 0,
         bottom: 0
@@ -1588,6 +3034,7 @@
       this.lgId = lgId;
       this.el = element;
       this.LGel = $LG(element);
+      this.userSettings = options;
       this.generateSettings(options);
       this.buildModules();
       if (this.settings.dynamic && this.settings.dynamicEl !== void 0 && !Array.isArray(this.settings.dynamicEl)) {
@@ -1596,6 +3043,7 @@
       this.galleryItems = this.getItems();
       this.normalizeSettings();
       this.init();
+      this.watchMotionPreference();
       this.validateLicense();
       return this;
     }
@@ -1609,15 +3057,105 @@
         const mobileSettings = __spreadValues({}, this.settings.mobileSettings);
         this.settings = __spreadValues(__spreadValues({}, this.settings), mobileSettings);
       }
-      if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        this.settings = __spreadProps(__spreadValues({}, this.settings), {
-          speed: 0,
-          backdropDuration: 0,
-          startAnimationDuration: 0,
-          zoomFromOrigin: false,
-          slideEndAnimation: false
-        });
+      this.motionBaseline = { motion: this.settings.motion };
+      Object.keys(REDUCED_MOTION_PROFILE).forEach(
+        (key) => {
+          this.motionBaseline[key] = this.settings[key];
+        }
+      );
+      this.settings = applyMotionProfile(
+        this.settings,
+        this.prefersReducedMotion()
+      );
+    }
+    prefersReducedMotion() {
+      var _a;
+      return !!((_a = this.reducedMotionQuery()) == null ? void 0 : _a.matches);
+    }
+    reducedMotionQuery() {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+        return void 0;
       }
+      return window.matchMedia("(prefers-reduced-motion: reduce)");
+    }
+    /**
+     * With `motion: 'auto'`, follow the preference while the gallery
+     * lives: a change re-resolves the settings and re-applies the parts
+     * the profile touches (mode class, durations, the reduced class).
+     */
+    watchMotionPreference() {
+      var _a;
+      const query = this.reducedMotionQuery();
+      if (!query || typeof query.addEventListener !== "function" || ((_a = this.motionBaseline) == null ? void 0 : _a.motion) !== "auto") {
+        return;
+      }
+      this.motionPreferenceQuery = query;
+      this.onMotionPreferenceChange = () => {
+        const previousMode = this.settings.mode;
+        this.settings = applyMotionProfile(
+          __spreadValues(__spreadValues({}, this.settings), this.motionBaseline),
+          query.matches
+        );
+        this.settings.mode = resolveGalleryMode(this.settings.mode);
+        this.zoomFromOrigin = this.settings.zoomFromOrigin;
+        if (previousMode !== this.settings.mode) {
+          this.outer.removeClass(previousMode);
+          this.outer.addClass(this.settings.mode);
+        }
+        this.applyMotionStyles();
+      };
+      query.addEventListener("change", this.onMotionPreferenceChange);
+    }
+    /** The inline durations and the reduced-motion class the profile drives. */
+    applyMotionStyles() {
+      this.$backdrop.css(
+        "transition-duration",
+        this.settings.backdropDuration + "ms"
+      );
+      this.$inner.css("transition-timing-function", this.settings.easing);
+      this.$inner.css("transition-duration", this.settings.speed + "ms");
+      this.$inner.css("--lg-speed", this.settings.speed + "ms");
+      if (this.settings.motion === "reduced") {
+        this.outer.addClass("lg-motion-reduced");
+      } else {
+        this.outer.removeClass("lg-motion-reduced");
+      }
+      this.publishChromeTiming();
+    }
+    /**
+     * The chrome choreography's clock, as variables the stylesheet reads:
+     * the snap spring (duration and easing), how long after the open the
+     * controls may enter (65% of the open flight, or of the backdrop fade
+     * without one) and their shared exit before the close flight.
+     */
+    publishChromeTiming(flight = this.settings.zoomFromOrigin && this.settings.motion !== "reduced" && this.settings.startAnimationDuration > 0 ? "spring" : this.settings.zoomFromOrigin ? "css" : "fade") {
+      let timing;
+      let enterDelay;
+      if (flight === "spring") {
+        const openMs = getOpenFlightDuration();
+        timing = getChromeTiming(
+          openMs,
+          this.settings.motion,
+          (progress) => getFlightChromeEnterMs(progress) / openMs
+        );
+        enterDelay = timing.enterDelayMs - 10;
+      } else {
+        const flies = flight === "css";
+        timing = getChromeTiming(
+          flies ? this.settings.startAnimationDuration : this.settings.backdropDuration,
+          this.settings.motion,
+          cssEasingTimeAt(flies ? OPEN_FLIGHT_EASING : "ease-in")
+        );
+        enterDelay = timing.enterDelayMs + (flies ? 90 : 0);
+      }
+      const { easing } = getSpringTransition("snap");
+      this.outer.css("--lg-chrome-in", `${Math.max(0, enterDelay)}ms`);
+      this.outer.css("--lg-chrome-duration", `${timing.durationMs}ms`);
+      this.outer.css(
+        "--lg-chrome-easing",
+        timing.travels ? easing : "ease-out"
+      );
+      this.outer.css("--lg-chrome-out", `${timing.exitMs}ms`);
     }
     normalizeSettings() {
       if (this.settings.direction === "auto") {
@@ -1629,6 +3167,7 @@
       if (!this.settings.closable) {
         this.settings.swipeToClose = false;
       }
+      this.settings.mode = resolveGalleryMode(this.settings.mode);
       this.zoomFromOrigin = this.settings.zoomFromOrigin;
       if (this.settings.container) {
         const { container } = this.settings;
@@ -1792,19 +3331,13 @@
       this.$inner = this.getElementById("lg-inner");
       this.$content = this.getElementById("lg-content");
       this.$toolbar = this.getElementById("lg-toolbar");
-      this.$backdrop.css(
-        "transition-duration",
-        this.settings.backdropDuration + "ms"
-      );
       let outerClassNames = `${this.settings.mode} `;
       this.manageSingleSlideClassName();
       if (this.settings.enableDrag) {
         outerClassNames += "lg-grab ";
       }
       this.outer.addClass(outerClassNames);
-      this.$inner.css("transition-timing-function", this.settings.easing);
-      this.$inner.css("transition-duration", this.settings.speed + "ms");
-      this.$inner.css("--lg-speed", this.settings.speed + "ms");
+      this.applyMotionStyles();
       if (this.settings.download) {
         this.$toolbar.append(
           `<a id="${this.getIdName(
@@ -1890,7 +3423,130 @@
           const imgStyle = this.getDummyImgStyles(this.currentImageSize);
           this.outer.find(".lg-current .lg-dummy-img").first().attr("style", imgStyle);
         }
+        this.resizePlaceholders();
         this.LGel.trigger(lGEvents.containerResize);
+        this.refit();
+      }
+    }
+    /** The current slide's photo and its wrap, when the slide shows an image. */
+    getRefitTarget() {
+      const $slide = this.getSlideItem(this.index);
+      const wrap = $slide.find(".lg-img-wrap").first().get();
+      const img = $slide.find(".lg-object").first().get();
+      if (!wrap || !img || !(img instanceof HTMLImageElement)) {
+        return null;
+      }
+      return { img, wrap };
+    }
+    /** Whether a plugin has the current photo rotated or flipped (it owns the refit then). */
+    isCurrentSlideRotated() {
+      const rotate = this.getSlideItem(this.index).find(".lg-img-rotate").first().get();
+      if (!rotate) {
+        return false;
+      }
+      const transform = rotate.style.transform;
+      return /rotate\((?!0deg\))/.test(transform) || /scale3d\(-/.test(transform);
+    }
+    /**
+     * Remember where the current photo rests, at a commit point. A
+     * running refit is left alone: its own landing records.
+     */
+    recordImageRest() {
+      if (this.cancelRefit) {
+        return;
+      }
+      const target = this.getRefitTarget();
+      this.restImageRect = target ? this.measureRect(target.img) : void 0;
+    }
+    measureRect(el) {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return { left, top, width, height };
+    }
+    /**
+     * The photo has a new fit: spring it there from where it was (a
+     * FLIP on `glide`) instead of jumping. Resize, orientation change,
+     * the fullscreen toggle (a resize to the browser) and the inline
+     * maximize all come through here. A refit interrupted by another
+     * relayout retargets from where the photo is, velocity kept, so a
+     * window dragged by its edge has the photo trail it. Instant (the
+     * CSS layout alone) while a flight, a drag or a slide transition
+     * runs, when the zoom plugin is zoomed, when a plugin has the photo
+     * rotated, and with motion reduced.
+     */
+    refit() {
+      const target = this.getRefitTarget();
+      if (!target) {
+        this.endRefit();
+        this.restImageRect = void 0;
+        return;
+      }
+      const { img, wrap } = target;
+      const previous = this.restImageRect;
+      const running = this.cancelRefit && this.refitTracks && previous ? {
+        elapsed: this.cancelRefit(),
+        tracks: this.refitTracks,
+        rest: previous
+      } : void 0;
+      this.endRefit();
+      const next = this.measureRect(img);
+      this.restImageRect = next;
+      if (this.settings.motion === "reduced" || this.cancelOpenFlight || this.cancelCloseFlight || this.lgBusy || this.flight || this.touchAction || this.outer.hasClass("lg-zoomed") || // The zoom plugin writes the image's scale inline whenever
+      // it holds the photo, zoomed or on its way back to fit
+      // (`lg-zoomed` drops as that toggle starts); it resets its
+      // own pan on a resize, and a spring on the wrap would fight
+      // it.
+      !!img.style.transform || this.isCurrentSlideRotated()) {
+        return;
+      }
+      let tracks;
+      if (running) {
+        const retarget = retargetRefit(
+          running.tracks,
+          running.elapsed,
+          running.rest,
+          next
+        );
+        if (retarget) {
+          tracks = getRefitTracks(retarget.pose, retarget.velocity);
+        }
+      } else if (previous) {
+        const pose = getRefitPose(previous, next);
+        if (pose && isRefitNeeded(pose)) {
+          tracks = getRefitTracks(pose);
+        }
+      }
+      if (!tracks) {
+        return;
+      }
+      this.refitTracks = tracks;
+      this.refitWrap = wrap;
+      wrap.style.transitionProperty = "none";
+      const render = ([x, y, scale]) => {
+        wrap.style.transform = `translate3d(${x}px, ${y}px, 0) scale3d(${scale}, ${scale}, 1)`;
+      };
+      render(tracks.map((track) => track.from));
+      this.cancelRefit = runSprings(
+        tracks,
+        render,
+        () => {
+          this.endRefit();
+          this.restImageRect = this.measureRect(img);
+        },
+        { elements: [wrap] }
+      );
+    }
+    /** Stop a refit and give the wrap back to the stylesheet. */
+    endRefit() {
+      if (this.cancelRefit) {
+        const cancel2 = this.cancelRefit;
+        this.cancelRefit = void 0;
+        cancel2();
+      }
+      this.refitTracks = void 0;
+      if (this.refitWrap) {
+        this.refitWrap.style.transform = "";
+        this.refitWrap.style.transitionProperty = "";
+        this.refitWrap = void 0;
       }
     }
     resizeVideoSlide(index, imageSize) {
@@ -2078,6 +3734,7 @@
         this.setMediaContainerPosition(top, bottom);
       }
       const { __slideVideoInfo, lgSize } = this.galleryItems[index];
+      let springFlight;
       if (this.zoomFromOrigin && element) {
         this.currentImageSize = utils.getSize(
           element,
@@ -2087,16 +3744,23 @@
           lgSize
         );
         transform = this.getOriginTransform(element, this.currentImageSize);
+        springFlight = this.getSpringFlight(
+          element,
+          transform,
+          this.currentImageSize
+        );
       }
       if (!this.zoomFromOrigin || !transform) {
         this.outer.addClass(this.settings.startClass);
         this.getSlideItem(index).removeClass("lg-complete");
       }
-      const timeout = this.settings.zoomFromOrigin ? 100 : this.settings.backdropDuration;
-      setTimeout(() => {
-        this.outer.addClass("lg-components-open");
-      }, timeout);
+      this.publishChromeTiming(
+        springFlight ? "spring" : transform ? "css" : "fade"
+      );
       this.index = index;
+      this.position = void 0;
+      clearTimeout(this.closeFlightTimer);
+      this.closeFlightTimer = void 0;
       this.LGel.trigger(lGEvents.beforeOpen);
       this.getSlideItem(index).addClass("lg-current");
       this.lGalleryOn = false;
@@ -2104,8 +3768,17 @@
       if (this.settings.trapFocus && document.body === this.settings.container) {
         this.prevActiveElement = document.activeElement instanceof HTMLElement ? document.activeElement : void 0;
       }
-      setTimeout(() => {
-        if (this.zoomFromOrigin && transform) {
+      const thumbSrc = this.zoomFromOrigin && transform ? this.getPlaceholderSrc(index) : void 0;
+      let thumb;
+      if (thumbSrc) {
+        thumb = new Image();
+        thumb.src = thumbSrc;
+        this.openThumb = thumb;
+      }
+      const begin = () => setTimeout(() => {
+        if (this.zoomFromOrigin && transform && springFlight) {
+          this.flyOpen(this.getSlideItem(index), springFlight);
+        } else if (this.zoomFromOrigin && transform) {
           const currentSlide = this.getSlideItem(index);
           currentSlide.css("transform", transform);
           setTimeout(() => {
@@ -2122,6 +3795,7 @@
         setTimeout(() => {
           this.$backdrop.addClass("in");
           this.$container.addClass("lg-show-in");
+          this.outer.addClass("lg-components-open");
         }, 10);
         setTimeout(() => {
           if (this.settings.trapFocus && document.body === this.settings.container) {
@@ -2131,11 +3805,21 @@
         if (!this.zoomFromOrigin || !transform) {
           setTimeout(() => {
             this.outer.addClass("lg-visible");
+            this.recordImageRest();
           }, this.settings.backdropDuration);
         }
         this.slide(index, false, false, false);
         this.LGel.trigger(lGEvents.afterOpen);
       });
+      if (thumb) {
+        whenImageHasPixels(thumb, () => {
+          if (this.lgOpened) {
+            begin();
+          }
+        });
+      } else {
+        begin();
+      }
       if (document.body === this.settings.container) {
         $LG("html").addClass("lg-on");
       }
@@ -2150,6 +3834,170 @@
     getOriginTransform(element, imageSize) {
       const { top, bottom } = this.mediaContainerPosition;
       return utils.getTransform(element, this.outer, top, bottom, imageSize);
+    }
+    /**
+     * The numbers of the origin flight for a trigger: the slide's pose on
+     * its thumbnail, which the spring flights animate. Undefined when the
+     * trigger cannot anchor a flight. Plugins may replace it on the
+     * instance to fly differently (the origin crop adds the stage boxes
+     * that fly with the slide); one that replaces only `getOriginTransform`
+     * keeps the CSS curve.
+     */
+    getOriginFlight(element, imageSize) {
+      const { top, bottom } = this.mediaContainerPosition;
+      const pose = utils.getOriginPose(
+        element,
+        this.outer,
+        top,
+        bottom,
+        imageSize
+      );
+      return pose ? { pose } : void 0;
+    }
+    /**
+     * The flight the springs run, when they do: the flight's numbers
+     * agree with its transform (a plugin that replaces the transform
+     * alone keeps the CSS curve), the pose is finite (an unmeasured stage
+     * would never rest), the flight has a duration and the profile is not
+     * the calm one.
+     */
+    getSpringFlight(element, transform, imageSize) {
+      var _a;
+      if (!transform || this.settings.startAnimationDuration <= 0 || this.settings.motion === "reduced") {
+        return void 0;
+      }
+      const flight = this.getOriginFlight(element, imageSize);
+      if (!flight) {
+        return void 0;
+      }
+      const { pose } = flight;
+      const numbers = [pose.x, pose.y, pose.scaleX, pose.scaleY];
+      ((_a = flight.boxes) != null ? _a : []).forEach((box) => numbers.push(box.x, box.y));
+      if (!numbers.every(Number.isFinite)) {
+        return void 0;
+      }
+      return formatOriginPose(pose) === transform ? flight : void 0;
+    }
+    /** A flight's stage boxes take their frames: cropping, no transition of their own. */
+    holdFlightBoxes(boxes) {
+      boxes.forEach((box) => {
+        box.style.overflow = "hidden";
+        box.style.transitionProperty = "none";
+      });
+    }
+    /** The flight is over: the boxes are inert again. */
+    releaseFlightBoxes(boxes) {
+      boxes.forEach((box) => {
+        box.style.overflow = "";
+        box.style.transitionProperty = "";
+        box.style.transform = "";
+      });
+    }
+    /** One frame of a flight's stage boxes, from the tracks after the slide's four. */
+    writeFlightBoxes(boxes, values) {
+      boxes.forEach((box, i) => {
+        box.style.transform = `translate3d(${values[4 + 2 * i]}px, ${values[5 + 2 * i]}px, 0)`;
+      });
+    }
+    /**
+     * The opening flight on springs: x and y on the flight family (y a
+     * little slower, so the path bends), the scale critically damped,
+     * from the thumbnail's pose to rest, handed to the compositor. The
+     * backdrop and the shadow read the flight's progress; the chrome's
+     * entrance is published from the same curve. The slide keeps the
+     * `lg-start-end-progress` contract the stylesheet keys on (no mode
+     * transition, no spinner) while the springs own its transform.
+     */
+    flyOpen($slide, flight) {
+      var _a, _b;
+      const slide = $slide.get();
+      const backdrop = this.$backdrop.get();
+      const shadow = this.mountFlightShadow($slide, this.currentImageSize);
+      const boxes = ((_a = flight.boxes) != null ? _a : []).map((box) => box.el);
+      const tracks = [
+        ...getOpenFlightTracks(flight.pose),
+        ...getBoxFlightTracks(
+          getOpenBoxStates((_b = flight.boxes) != null ? _b : []),
+          MOTION_SPRINGS.flight,
+          MOTION_SPRINGS.flightY
+        )
+      ];
+      const scaleTrack = tracks[2];
+      this.openFlightTracks = tracks;
+      this.openFlightBoxes = boxes;
+      this.holdFlightBoxes(boxes);
+      $slide.addClass("lg-start-end-progress");
+      slide.style.transitionProperty = "none";
+      this.outer.addClass("lg-zoom-from-image");
+      this.$backdrop.css("transition-duration", "0ms");
+      this.$backdrop.addClass("in");
+      const backdropTo = this.getBackdropOpacity();
+      const render = ([x, y, scaleX, scaleY]) => {
+        const progress = getFlightProgress(
+          scaleX,
+          scaleTrack.from,
+          scaleTrack.target
+        );
+        slide.style.transform = `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+        backdrop.style.opacity = String(backdropTo * progress);
+        shadow.style.opacity = String(getFlightShadowOpacity(progress));
+      };
+      const renderAll = (values) => {
+        render(values);
+        this.writeFlightBoxes(boxes, values);
+      };
+      renderAll(tracks.map((track) => track.from));
+      this.cancelOpenFlight = runSprings(
+        tracks,
+        renderAll,
+        () => this.landOpenFlight($slide),
+        { elements: [slide, backdrop, shadow, ...boxes] }
+      );
+    }
+    /** The open flight rests: the slide is itself again, the gallery visible. */
+    landOpenFlight($slide) {
+      this.cancelOpenFlight = void 0;
+      this.openFlightTracks = void 0;
+      $slide.removeClass("lg-start-end-progress lg-start-progress").removeAttr("style");
+      this.removeFlightShadow();
+      this.releaseFlightBoxes(this.openFlightBoxes);
+      this.openFlightBoxes = [];
+      const backdrop = this.$backdrop.get();
+      backdrop.style.opacity = "";
+      backdrop.style.transitionDuration = this.settings.backdropDuration + "ms";
+      this.outer.addClass("lg-visible");
+      this.recordImageRest();
+      const landed = this.openFlightLanded;
+      this.openFlightLanded = [];
+      landed.forEach((callback) => callback());
+    }
+    /** The backdrop's resting opacity, the theme's, read without any inline value. */
+    getBackdropOpacity() {
+      const backdrop = this.$backdrop.get();
+      const inline = backdrop.style.opacity;
+      backdrop.style.opacity = "";
+      const value = parseFloat(window.getComputedStyle(backdrop).opacity);
+      backdrop.style.opacity = inline;
+      return Number.isFinite(value) && value > 0 ? value : 1;
+    }
+    /**
+     * The shadow under a flying photo, sized like the photo's box, for
+     * the flight alone: the runtime writes its opacity per frame.
+     */
+    mountFlightShadow($slide, imageSize) {
+      this.removeFlightShadow();
+      const shadow = document.createElement("span");
+      shadow.className = "lg-flight-shadow";
+      shadow.setAttribute("aria-hidden", "true");
+      shadow.style.cssText = this.getDummyImgStyles(imageSize);
+      $slide.get().appendChild(shadow);
+      this.flightShadow = shadow;
+      return shadow;
+    }
+    removeFlightShadow() {
+      var _a;
+      (_a = this.flightShadow) == null ? void 0 : _a.remove();
+      this.flightShadow = void 0;
     }
     /**
      * Note - Changing the position of the media on every slide transition creates a flickering effect.
@@ -2198,23 +4046,91 @@
      *  Ex: 1/10
      */
     counter() {
+      var _a;
       if (this.settings.counter) {
         const counterA11yAttrs = this.settings.ariaAnnouncements ? 'aria-hidden="true"' : 'role="status" aria-live="polite"';
         const counterHtml = `<div class="lg-counter" ${counterA11yAttrs}>
                 <span id="${this.getIdName(
           "lg-counter-current"
-        )}" class="lg-counter-current">${this.index + 1} </span> /
+        )}" class="lg-counter-current"><span class="lg-counter-roll" aria-hidden="true"></span><span class="lg-counter-text">${this.index + 1} </span></span> /
                 <span id="${this.getIdName(
           "lg-counter-all"
         )}" class="lg-counter-all">${this.galleryItems.length} </span></div>`;
         this.outer.find(this.settings.appendCounterTo).append(counterHtml);
+        this.counterRoll = (_a = this.outer.find(".lg-counter-roll").get()) != null ? _a : null;
+        this.sizeCounter();
+        this.renderCounterRoll({ numbers: [this.index], offset: 0 });
       }
+    }
+    /** The current number's window is as wide as the total, so nothing shifts. */
+    sizeCounter() {
+      this.getElementById("lg-counter-current").css(
+        "min-width",
+        `${String(this.galleryItems.length).length}ch`
+      );
+    }
+    /**
+     * The counter's digits at one point of a navigation: the column
+     * holds the pair the travel moves between and lifts by the travel.
+     * Rebuilt only when the pair changes; the lift is one transform.
+     */
+    renderCounterRoll(roll) {
+      const el = this.counterRoll;
+      if (!el) {
+        return;
+      }
+      const key = roll.numbers.join(",");
+      if (key !== this.counterRollNumbers) {
+        this.counterRollNumbers = key;
+        el.innerHTML = roll.numbers.map((n) => `<i data-lg-n="${n + 1}"></i>`).join("");
+      }
+      el.style.transform = getCounterRollTransform(roll.offset);
+    }
+    /**
+     * One point of a navigation for everything that says "where am I":
+     * the counter rolls here, the plugins that watch the position
+     * (thumbnail ring, pager) paint their own. At rest the travel is 0
+     * from the index.
+     */
+    notifyPosition(from, to, travel, phase) {
+      const point = {
+        from,
+        to,
+        travel,
+        index: this.index,
+        phase
+      };
+      this.travel = phase === "rest" ? void 0 : point;
+      if (this.settings.counter) {
+        this.renderCounterRoll(getCounterRoll(point, this.settings.motion));
+      }
+      for (const listener of this.positionListeners) {
+        listener(point);
+      }
+    }
+    /** Whether a drag or a flight is moving the slides right now. */
+    travelInProgress() {
+      return this.travel !== void 0;
+    }
+    /**
+     * Watch the navigation's travel frame by frame: a drag, a flight and
+     * the rest after them. Returns the function that stops watching.
+     * The listener writes styles only; it runs once per frame.
+     */
+    watchPosition(listener) {
+      this.positionListeners.push(listener);
+      return () => {
+        this.positionListeners = this.positionListeners.filter(
+          (item) => item !== listener
+        );
+      };
     }
     /**
      *  @desc add sub-html into the slide
      *  @param {Number} index - index of the slide
      */
     addHtml(index) {
+      this.captionIndex = index;
       let subHtml;
       let subHtmlUrl;
       if (this.galleryItems[index].subHtmlUrl) {
@@ -2308,30 +4224,30 @@
       return `width:${imageSize.width}px;
                 height:${imageSize.height}px`;
     }
+    /**
+     * The thumbnail that flies in the open flight's slide while the photo
+     * loads: the trigger's image (or `exThumbImage`), a dynamic item's
+     * `thumb`. Without one the slide flies empty, which on a slow network
+     * is a black box over a darkening page.
+     */
     getDummyImageContent($currentSlide, index, alt) {
-      let $currentItem;
-      if (!this.settings.dynamic) {
-        $currentItem = $LG(this.items).eq(index);
+      const dummyImgSrc = this.getPlaceholderSrc(index);
+      if (!dummyImgSrc) {
+        return "";
       }
-      if ($currentItem) {
-        let _dummyImgSrc;
-        if (!this.settings.exThumbImage) {
-          _dummyImgSrc = $currentItem.find("img").first().attr("src");
-        } else {
-          _dummyImgSrc = $currentItem.attr(this.settings.exThumbImage);
-        }
-        if (!_dummyImgSrc) return "";
-        const imgStyle = this.getDummyImgStyles(this.currentImageSize);
-        const dummyImgContentImg = document.createElement("img");
-        dummyImgContentImg.alt = alt || "";
-        dummyImgContentImg.src = _dummyImgSrc;
-        dummyImgContentImg.className = `lg-dummy-img`;
-        dummyImgContentImg.style.cssText = imgStyle;
-        $currentSlide.addClass("lg-first-slide");
-        this.outer.addClass("lg-first-slide-loading");
-        return dummyImgContentImg;
+      const imgStyle = this.getDummyImgStyles(this.currentImageSize);
+      const warm = this.openThumb;
+      this.openThumb = void 0;
+      const dummyImgContentImg = warm && warm.getAttribute("src") === dummyImgSrc ? warm : document.createElement("img");
+      dummyImgContentImg.alt = alt || "";
+      if (dummyImgContentImg !== warm) {
+        dummyImgContentImg.src = dummyImgSrc;
       }
-      return "";
+      dummyImgContentImg.className = `lg-dummy-img`;
+      dummyImgContentImg.style.cssText = imgStyle;
+      $currentSlide.addClass("lg-first-slide");
+      this.outer.addClass("lg-first-slide-loading");
+      return dummyImgContentImg;
     }
     setImgMarkup(src, $currentSlide, index) {
       const currentGalleryItem = this.galleryItems[index];
@@ -2356,8 +4272,146 @@
       }
       const picture = document.createElement("picture");
       picture.className = "lg-img-wrap";
+      if (typeof imgContent === "string") {
+        const placeholder = this.getPlaceholderContent(index);
+        if (placeholder) {
+          picture.appendChild(placeholder);
+          $currentSlide.addClass("lg-has-placeholder");
+        }
+      }
       $LG(picture).append(imgContent);
       $currentSlide.prepend(picture);
+    }
+    /** The thumbnail a slide's placeholder (and the dummy image) shows. */
+    getPlaceholderSrc(index) {
+      var _a;
+      if (this.settings.dynamic) {
+        return (_a = this.galleryItems[index]) == null ? void 0 : _a.thumb;
+      }
+      const $item = $LG(this.items).eq(index);
+      if (!$item.get()) {
+        return void 0;
+      }
+      return this.settings.exThumbImage ? $item.attr(this.settings.exThumbImage) : $item.find("img").first().attr("src");
+    }
+    /**
+     * A slide's photo fitted into the stage (its `lgSize`), or nothing.
+     * A dynamic gallery has no trigger element: the size comes from the
+     * item alone.
+     */
+    getPlaceholderBoxFor(index) {
+      var _a;
+      const item = this.items[index];
+      const lgSize = (_a = this.galleryItems[index]) == null ? void 0 : _a.lgSize;
+      if (!item && !lgSize) {
+        return null;
+      }
+      const { top, bottom } = this.mediaContainerPosition;
+      const size = utils.getSize(
+        item,
+        this.outer,
+        top + bottom,
+        void 0,
+        lgSize
+      );
+      return getPlaceholderBox(
+        size,
+        this.outer.width(),
+        this.outer.height() - top - bottom
+      );
+    }
+    /**
+     * The placeholder under a loading photo: the thumbnail, blurred and
+     * cover-cropped into the photo's box (sized like the dummy image, and
+     * resized with it). Nothing without a thumbnail or a size: a square
+     * thumbnail stretched into a 3:2 box would pop when the photo lands.
+     */
+    getPlaceholderContent(index) {
+      const src = this.getPlaceholderSrc(index);
+      const box = this.getPlaceholderBoxFor(index);
+      if (!src || !box) {
+        return null;
+      }
+      const wrap = document.createElement("span");
+      wrap.className = "lg-placeholder-box";
+      wrap.setAttribute("aria-hidden", "true");
+      wrap.setAttribute("data-index", String(index));
+      wrap.style.cssText = this.getDummyImgStyles(box);
+      const img = document.createElement("img");
+      img.className = "lg-placeholder";
+      img.alt = "";
+      img.draggable = false;
+      img.src = src;
+      wrap.appendChild(img);
+      return wrap;
+    }
+    /** Resize every placeholder's box with the stage. */
+    resizePlaceholders() {
+      this.outer.get().querySelectorAll(".lg-placeholder-box").forEach((boxEl) => {
+        const index = Number(boxEl.getAttribute("data-index"));
+        const box = this.getPlaceholderBoxFor(index);
+        if (box) {
+          boxEl.style.cssText = this.getDummyImgStyles(box);
+        }
+      });
+    }
+    /** The slide's content is in the DOM: the spinner waits for a slow load. */
+    startLoadClock(index, $slide) {
+      this.appendedAt.set(index, Date.now());
+      this.clearLoadTimer(index);
+      this.loadTimers.set(
+        index,
+        setTimeout(() => {
+          this.loadTimers.delete(index);
+          $slide.addClass("lg-loading");
+        }, SPINNER_DELAY_MS)
+      );
+    }
+    clearLoadTimer(index) {
+      const timer = this.loadTimers.get(index);
+      if (timer !== void 0) {
+        clearTimeout(timer);
+        this.loadTimers.delete(index);
+      }
+    }
+    /**
+     * The slide's content has landed: the spinner goes; a photo that took
+     * longer than a frame fades in over its placeholder, which leaves
+     * once the fade is over; a cached one lands at once.
+     */
+    arrive(index, $slide) {
+      this.clearLoadTimer(index);
+      $slide.removeClass("lg-loading");
+      const appended = this.appendedAt.get(index);
+      if (!$slide.hasClass("lg-has-placeholder")) {
+        return;
+      }
+      const arrival = getArrival(
+        appended != null ? appended : Date.now(),
+        Date.now(),
+        this.settings.motion
+      );
+      const leave = () => {
+        this.placeholderTimers.delete(index);
+        $slide.find(".lg-placeholder-box").remove();
+        $slide.removeClass("lg-has-placeholder lg-arrive");
+      };
+      if (!arrival.fade) {
+        leave();
+        return;
+      }
+      $slide.addClass("lg-arrive");
+      this.placeholderTimers.set(
+        index,
+        setTimeout(leave, arrival.durationMs + 50)
+      );
+    }
+    clearSlideTimers() {
+      this.loadTimers.forEach((timer) => clearTimeout(timer));
+      this.loadTimers.clear();
+      this.placeholderTimers.forEach((timer) => clearTimeout(timer));
+      this.placeholderTimers.clear();
+      this.appendedAt.clear();
     }
     onSlideObjectLoad($slide, isHTML5VideoWithoutPoster, onLoad, onError) {
       const mediaObject = $slide.find(".lg-object").first();
@@ -2402,6 +4456,8 @@
           );
         },
         () => {
+          this.clearLoadTimer(index);
+          currentSlide.removeClass("lg-loading lg-has-placeholder");
           currentSlide.addClass("lg-complete lg-complete_");
           currentSlide.html(
             '<span class="lg-error-msg">' + this.settings.strings["mediaLoadingFailed"] + "</span>"
@@ -2414,6 +4470,10 @@
       const _speed = isFirstSlide && this.getSlideType(currentGalleryItem) === "video" && !currentGalleryItem.poster ? speed : 0;
       setTimeout(() => {
         $currentSlide.addClass("lg-complete lg-complete_");
+        this.arrive(index, $currentSlide);
+        if (index === this.index && !this.lgBusy) {
+          this.recordImageRest();
+        }
         this.LGel.trigger(lGEvents.slideItemLoad, {
           index,
           delay: delay || 0,
@@ -2530,6 +4590,9 @@
             hasPoster: !!poster
           });
         }
+        if (!this.isFirstSlideWithZoomAnimation()) {
+          this.startLoadClock(index, $currentSlide);
+        }
         this.LGel.trigger(
           lGEvents.afterAppendSlide,
           { index }
@@ -2543,14 +4606,22 @@
         _speed = delay;
       }
       if (this.isFirstSlideWithZoomAnimation()) {
-        const settleFlight = (onLanded) => onTransitionSettle(
-          $currentSlide.get(),
-          "transform",
-          this.settings.startAnimationDuration + 100,
-          onLanded
-        );
+        const settleFlight = (onLanded) => {
+          if (this.cancelOpenFlight) {
+            this.openFlightLanded.push(onLanded);
+            return;
+          }
+          onTransitionSettle(
+            $currentSlide.get(),
+            "transform",
+            this.settings.startAnimationDuration + 100,
+            onLanded
+          );
+        };
         settleFlight(() => {
           $currentSlide.removeClass("lg-start-end-progress lg-start-progress").removeAttr("style");
+          this.outer.addClass("lg-visible");
+          this.recordImageRest();
         });
         if (!$currentSlide.hasClass("lg-loaded")) {
           settleFlight(() => {
@@ -2567,6 +4638,7 @@
                   currentGalleryItem.sources
                 )
               );
+              this.startLoadClock(index, $currentSlide);
             }
             if (this.getSlideType(currentGalleryItem) === "image" || this.getSlideType(currentGalleryItem) === "video" && poster) {
               this.onLgObjectLoad(
@@ -2786,41 +4858,11 @@
         return;
       }
       const numberOfGalleryItems = this.galleryItems.length;
+      if (this.lgBusy && this.flight && !fromTouch) {
+        this.retargetFlight(index);
+        return;
+      }
       if (!this.lgBusy) {
-        if (this.settings.counter) {
-          this.updateCurrentCounter(index);
-        }
-        this.announceSlide(index);
-        const currentSlideItem = this.getSlideItem(index);
-        const previousSlideItem = this.getSlideItem(prevIndex);
-        const currentGalleryItem = this.galleryItems[index];
-        const videoInfo = currentGalleryItem.__slideVideoInfo;
-        this.outer.attr(
-          "data-lg-slide-type",
-          this.getSlideType(currentGalleryItem)
-        );
-        this.setDownloadValue(index);
-        this.updateCurrentImageSize(index);
-        if (videoInfo) {
-          const { top, bottom } = this.mediaContainerPosition;
-          const videoSize = utils.getSize(
-            this.items[index],
-            this.outer,
-            top + bottom,
-            videoInfo && this.settings.videoMaxSize,
-            this.galleryItems[index].lgSize
-          );
-          this.resizeVideoSlide(index, videoSize);
-        }
-        this.LGel.trigger(lGEvents.beforeSlide, {
-          prevIndex,
-          index,
-          fromTouch: !!fromTouch,
-          fromThumb: !!fromThumb
-        });
-        this.lgBusy = true;
-        clearTimeout(this.hideBarTimeout);
-        this.arrowDisable(index);
         if (!direction) {
           if (index < prevIndex) {
             direction = "prev";
@@ -2828,6 +4870,16 @@
             direction = "next";
           }
         }
+        if (!fromTouch && this.lGalleryOn && direction && this.canFly()) {
+          this.flyToSlide(index, prevIndex, direction, !!fromThumb);
+          return;
+        }
+        this.commitSlide(index, prevIndex, !!fromTouch, !!fromThumb);
+        const currentSlideItem = this.getSlideItem(index);
+        const previousSlideItem = this.getSlideItem(prevIndex);
+        this.lgBusy = true;
+        this.endRefit();
+        clearTimeout(this.hideBarTimeout);
         if (!fromTouch) {
           this.makeSlideAnimation(
             direction,
@@ -2864,7 +4916,7 @@
         } else {
           setTimeout(() => {
             this.loadContent(index, true);
-            if (this.settings.appendSubHtmlTo !== ".lg-item") {
+            if (this.settings.appendSubHtmlTo !== ".lg-item" && this.captionIndex !== index) {
               this.addHtml(index);
             }
           }, this.settings.speed + 50 + (fromTouch ? 0 : this.settings.slideDelay));
@@ -2872,6 +4924,7 @@
         setTimeout(() => {
           this.lgBusy = false;
           previousSlideItem.removeClass("lg-slide-progress");
+          this.recordImageRest();
           this.LGel.trigger(lGEvents.afterSlide, {
             prevIndex,
             index,
@@ -2882,8 +4935,474 @@
       }
       this.index = index;
     }
+    /** The position engine, created on the current slide and kept while open. */
+    engine() {
+      if (!this.position) {
+        this.position = createPosition({
+          index: this.index,
+          speed: this.settings.speed,
+          motion: this.settings.motion
+        });
+      }
+      return this.position;
+    }
+    /**
+     * Modes whose geometry the table knows fly on the engine; a custom
+     * transition keeps the class path and its CSS transitions.
+     */
+    canFly() {
+      const mode = this.settings.mode;
+      return this.settings.speed > 0 && (mode === "lg-slide" || getDragMode(mode) === mode);
+    }
+    /**
+     * Everything that commits with the index: counter, announcer, slide
+     * type, download, fitted size, the video box, beforeSlide, arrows.
+     * A class-driven navigation runs it at press time, a flight at the
+     * midpoint.
+     */
+    commitSlide(index, prevIndex, fromTouch, fromThumb) {
+      if (this.settings.counter) {
+        this.updateCurrentCounter(index);
+      }
+      this.announceSlide(index);
+      const currentGalleryItem = this.galleryItems[index];
+      const videoInfo = currentGalleryItem.__slideVideoInfo;
+      this.outer.attr(
+        "data-lg-slide-type",
+        this.getSlideType(currentGalleryItem)
+      );
+      this.setDownloadValue(index);
+      this.updateCurrentImageSize(index);
+      if (videoInfo) {
+        const { top, bottom } = this.mediaContainerPosition;
+        const videoSize = utils.getSize(
+          this.items[index],
+          this.outer,
+          top + bottom,
+          videoInfo && this.settings.videoMaxSize,
+          this.galleryItems[index].lgSize
+        );
+        this.resizeVideoSlide(index, videoSize);
+      }
+      this.LGel.trigger(lGEvents.beforeSlide, {
+        prevIndex,
+        index,
+        fromTouch,
+        fromThumb
+      });
+      this.arrowDisable(index);
+    }
+    /**
+     * One frame of the slide trio at `offset` slide units from rest, in
+     * the mode's own geometry (see `getSlideFrame`). Inline opacity is
+     * what keeps a crossfade mode's hidden neighbour hidden while
+     * lg-dragging has the transitions off.
+     */
+    applySlideFrame($current, $prev, $next, offset, width) {
+      const frame = getSlideFrame(
+        getDragMode(this.settings.mode),
+        offset,
+        width,
+        this.getDirection(),
+        this.settings.motion
+      );
+      if (this.outer.hasClass("lg-zoomed")) {
+        frame.current.inner = void 0;
+      }
+      writeSlideStyle($current.get(), frame.current);
+      writeSlideStyle($prev.get(), frame.prev);
+      writeSlideStyle($next.get(), frame.next);
+    }
+    /**
+     * Fly from `prevIndex` to `index` on the position engine: the
+     * arriving slide takes the side it comes from, the engine springs
+     * one slide in that direction, every frame writes the trio, the
+     * index commits when the position crosses the midpoint, and the
+     * classes land at rest.
+     */
+    flyToSlide(index, prevIndex, direction, fromThumb, seed) {
+      this.stopSlideSpring();
+      this.lgBusy = true;
+      this.endRefit();
+      clearTimeout(this.hideBarTimeout);
+      this.index = prevIndex;
+      const $outgoing = this.getSlideItem(prevIndex);
+      const $arriving = this.getSlideItem(index);
+      this.outer.find(".lg-item").removeClass("lg-prev-slide lg-next-slide");
+      $arriving.addClass(
+        direction === "next" ? "lg-next-slide" : "lg-prev-slide"
+      );
+      this.loadContent(index, true);
+      const $prev = this.outer.find(".lg-prev-slide").first();
+      const $next = this.outer.find(".lg-next-slide").first();
+      const width = $outgoing.get().offsetWidth;
+      this.outer.addClass("lg-dragging");
+      const engine = this.engine();
+      const toward = direction === "next" ? 1 : -1;
+      engine.jump(prevIndex);
+      if (seed) {
+        engine.grab();
+        engine.move(prevIndex + seed.offset);
+        engine.release(prevIndex + toward, seed.velocity);
+      } else {
+        engine.navigate(prevIndex + toward);
+      }
+      this.flight = {
+        from: prevIndex,
+        base: prevIndex,
+        to: index,
+        direction,
+        fromThumb,
+        $outgoing,
+        $prev,
+        $next,
+        width,
+        committedFrom: null,
+        held: false,
+        heldAt: 0,
+        heading: "to"
+      };
+      this.applySlideFrame(
+        $outgoing,
+        $prev,
+        $next,
+        seed ? seed.offset : 0,
+        width
+      );
+      this.startFlightRunner();
+    }
+    /**
+     * Run the flight from the engine's state: the pure frame goes to
+     * the compositor (see the spring runner), the engine's steps carry
+     * the midpoint commit and the caption swap.
+     */
+    startFlightRunner() {
+      const flight = this.flight;
+      this.cancelFlight = runPositionFlight(
+        this.engine(),
+        (step) => this.onFlightStep(step),
+        () => this.settleFlight(),
+        {
+          elements: [
+            flight.$outgoing.get(),
+            flight.$prev.get(),
+            flight.$next.get(),
+            this.captionEl(),
+            ...innerWraps(getDragMode(this.settings.mode), [
+              flight.$outgoing.get(),
+              flight.$prev.get(),
+              flight.$next.get()
+            ])
+          ],
+          render: (position) => this.renderFlight(position)
+        }
+      );
+    }
+    /** The real slide the engine's whole number means during a flight. */
+    realIndexAt(virtual) {
+      const flight = this.flight;
+      return virtual === flight.base ? flight.from : flight.to;
+    }
+    /** One frame of the flight's trio and caption: styles only. */
+    renderFlight(position) {
+      const flight = this.flight;
+      if (!flight) {
+        return;
+      }
+      this.applySlideFrame(
+        flight.$outgoing,
+        flight.$prev,
+        flight.$next,
+        position - flight.base,
+        flight.width
+      );
+      this.applyCaptionStyle(position - flight.base);
+    }
+    /** What a flight step changes besides styles: the caption, the index. */
+    onFlightStep(step) {
+      const flight = this.flight;
+      if (!flight) {
+        return;
+      }
+      this.syncCaption(
+        flight.from,
+        flight.to,
+        step.state.position - flight.base
+      );
+      if (step.committed !== null) {
+        this.commitFlightIndex(step.committed);
+      }
+      this.notifyPosition(
+        flight.from,
+        flight.to,
+        step.state.position - flight.base,
+        "flight"
+      );
+    }
+    /** The engine crossed a midpoint: the real slide it means commits. */
+    commitFlightIndex(virtual) {
+      const flight = this.flight;
+      const real = this.realIndexAt(virtual);
+      if (real === this.index) {
+        return;
+      }
+      const prevIndex = this.index;
+      this.index = real;
+      flight.committedFrom = prevIndex;
+      this.commitSlide(real, prevIndex, false, flight.fromThumb);
+    }
+    /**
+     * The finger lands on a flight: the spring stops where it is, the
+     * trio keeps its frame and its classes, and the drag goes on from
+     * the fractional position. Nothing jumps, nothing is handed back.
+     */
+    catchFlight() {
+      var _a;
+      const flight = this.flight;
+      (_a = this.cancelFlight) == null ? void 0 : _a.call(this);
+      this.cancelFlight = void 0;
+      const engine = this.engine();
+      flight.heading = engine.state.target === flight.base ? "from" : "to";
+      engine.grab();
+      flight.held = true;
+      flight.heldAt = engine.state.position;
+    }
+    /**
+     * A held flight follows the finger from where it was caught. Only
+     * the pair is on screen, so past either of them the drag meets the
+     * wall. The index commits by the midpoint rule as it would in
+     * flight: a drag back across it after a commit navigates back.
+     */
+    moveCaughtFlight(distanceX) {
+      const flight = this.flight;
+      const engine = this.engine();
+      const toward = flight.direction === "next" ? 1 : -1;
+      const lo = Math.min(flight.base, flight.base + toward);
+      const hi = Math.max(flight.base, flight.base + toward);
+      let position = flight.heldAt + this.slideOffset(distanceX, flight.width);
+      if (position < lo) {
+        position = lo - getRubberBand(lo - position, 1);
+      } else if (position > hi) {
+        position = hi + getRubberBand(position - hi, 1);
+      }
+      const before = engine.state.index;
+      engine.move(position);
+      if (engine.state.index !== before) {
+        this.commitFlightIndex(engine.state.index);
+      }
+      this.renderFlight(position);
+      this.syncCaption(flight.from, flight.to, position - flight.base);
+      this.notifyPosition(
+        flight.from,
+        flight.to,
+        position - flight.base,
+        "drag"
+      );
+    }
+    /**
+     * The finger lets go of a held flight: momentum decides between the
+     * pair as a swipe does (a throw that would carry the position past
+     * the midpoint lands on the far slide), and the release spring flies
+     * it there. Once the far slide is the one on screen, a swipe of the
+     * finger's own in the flight's direction goes on to the slide beyond
+     * (see getCaughtReleaseVerdict and flyOnward).
+     */
+    releaseCaughtFlight(velocityX, deltaX) {
+      const flight = this.flight;
+      const engine = this.engine();
+      const toward = flight.direction === "next" ? 1 : -1;
+      const velocity = this.slideVelocity(velocityX, flight.width);
+      const travel = (engine.state.position - flight.base) * toward;
+      const verdict = getCaughtReleaseVerdict({
+        heading: flight.heading,
+        projectedTravel: travel + project(velocity) * toward,
+        swipe: getSwipeReleaseVerdict({
+          deltaX,
+          velocityX,
+          threshold: this.settings.swipeThreshold,
+          flickVelocity: this.settings.flickVelocity,
+          viewportWidth: this.outer.get().offsetWidth,
+          direction: this.getDirection()
+        }),
+        direction: flight.direction
+      });
+      flight.held = false;
+      if (verdict === "beyond" && this.flyOnward(velocity, "to")) {
+        return;
+      }
+      if (verdict === "behind" && this.flyOnward(velocity, "from")) {
+        return;
+      }
+      engine.release(
+        verdict === "back" || verdict === "behind" ? flight.base : flight.base + toward,
+        velocity
+      );
+      this.startFlightRunner();
+    }
+    /**
+     * The finger swiped on past one end of a held flight's pair: the
+     * flight lands on that slide, now, and a new one leaves at once for
+     * the slide past it, from the finger's offset with its velocity, so a
+     * second swipe during the first's spring reaches the next slide
+     * instead of the wall at the end of the pair, and a swipe back during
+     * a flight sent back goes behind the slide it left. False at the
+     * gallery's end, where the flight lands as usual.
+     */
+    flyOnward(velocity, end) {
+      const flight = this.flight;
+      const toward = flight.direction === "next" ? 1 : -1;
+      const direction = end === "to" ? flight.direction : flight.direction === "next" ? "prev" : "next";
+      const landed = end === "to" ? flight.to : flight.from;
+      const target = resolveSwipeTarget(
+        direction,
+        landed,
+        this.galleryItems.length,
+        this.settings.loop
+      );
+      if (target === null) {
+        return false;
+      }
+      const engine = this.engine();
+      const virtual = end === "to" ? flight.base + toward : flight.base;
+      const offset = engine.state.position - virtual;
+      engine.jump(virtual);
+      this.settleFlight();
+      this.flyToSlide(target, landed, direction, false, {
+        offset,
+        velocity
+      });
+      return true;
+    }
+    /**
+     * The caption bar reads the navigation's travel (slide units from
+     * the slide it leaves): the caption on screen fades out to the
+     * midpoint, where the arriving slide's caption takes its place and
+     * fades in as it rises. Captions inside the slide ride their slide.
+     */
+    /**
+     * The caption bar outside the slides (none when captions ride the
+     * slide), looked up once per gesture: the style writer runs per
+     * frame, and seventy times in a row when a release is sampled.
+     */
+    captionEl() {
+      var _a;
+      if (this.settings.appendSubHtmlTo === ".lg-item") {
+        return null;
+      }
+      if (this.captionBar === void 0) {
+        this.captionBar = (_a = this.outer.find(".lg-sub-html").get()) != null ? _a : null;
+      }
+      return this.captionBar;
+    }
+    /** The caption's text follows the travel: it swaps at the midpoint. */
+    syncCaption(from, to, travel) {
+      if (this.settings.appendSubHtmlTo === ".lg-item") {
+        return;
+      }
+      const shown = Math.abs(travel) < 0.5 ? from : to;
+      if (shown !== this.captionIndex) {
+        this.addHtml(shown);
+      }
+    }
+    /** The caption's frame at `travel`: styles only. */
+    applyCaptionStyle(travel) {
+      const el = this.captionEl();
+      if (!el) {
+        return;
+      }
+      const frame = getCaptionFrame(travel, this.settings.motion);
+      el.style.transitionProperty = "none";
+      el.style.opacity = String(frame.opacity);
+      el.style.transform = frame.y ? `translate3d(0, ${frame.y}px, 0)` : "";
+    }
+    /** The travel a plain drag's caption reads: 0 past an edge with nothing there. */
+    dragCaptionTravel(base, offset) {
+      const to = offset === 0 ? null : resolveSwipeTarget(
+        offset > 0 ? "next" : "prev",
+        base,
+        this.galleryItems.length,
+        this.settings.loop
+      );
+      return { to: to != null ? to : base, travel: to === null ? 0 : offset };
+    }
+    /** The caption of a plain drag: toward the neighbour the finger reveals. */
+    dragCaption(base, offset) {
+      const { to, travel } = this.dragCaptionTravel(base, offset);
+      this.syncCaption(base, to, travel);
+      this.applyCaptionStyle(travel);
+      this.notifyPosition(base, to, travel, "drag");
+    }
+    clearCaptionFrame() {
+      const el = this.captionEl();
+      this.captionBar = void 0;
+      if (!el) {
+        return;
+      }
+      el.style.opacity = "";
+      el.style.transform = "";
+      el.style.transitionProperty = "";
+    }
+    /**
+     * A press during a flight: back to the slide it left, or on to the
+     * one it is heading for. Any other target waits; nothing stacks.
+     */
+    retargetFlight(index) {
+      const flight = this.flight;
+      if (!flight) {
+        return;
+      }
+      const engine = this.engine();
+      if (index === flight.from) {
+        engine.navigate(flight.base);
+      } else if (index === flight.to) {
+        engine.navigate(
+          flight.base + (flight.direction === "next" ? 1 : -1)
+        );
+      }
+    }
+    /** The flight rests: classes land, inline styles clear, afterSlide. */
+    settleFlight() {
+      const flight = this.flight;
+      if (!flight) {
+        return;
+      }
+      const landed = this.realIndexAt(
+        Math.round(this.engine().state.position)
+      );
+      if (landed !== this.index) {
+        const prevIndex = this.index;
+        this.index = landed;
+        flight.committedFrom = prevIndex;
+        this.commitSlide(landed, prevIndex, false, flight.fromThumb);
+      }
+      this.flight = void 0;
+      this.cancelFlight = void 0;
+      const other = landed === flight.to ? flight.from : flight.to;
+      const otherSide = landed === flight.to ? flight.direction === "next" ? "lg-prev-slide" : "lg-next-slide" : flight.direction === "next" ? "lg-next-slide" : "lg-prev-slide";
+      this.outer.find(".lg-item").removeClass("lg-prev-slide lg-current lg-next-slide");
+      this.getSlideItem(other).addClass(otherSide);
+      this.getSlideItem(landed).addClass("lg-current");
+      this.endDragVisuals();
+      this.lgBusy = false;
+      this.recordImageRest();
+      if (flight.committedFrom !== null) {
+        this.loadContent(landed, true);
+        if (this.settings.appendSubHtmlTo !== ".lg-item" && this.captionIndex !== landed) {
+          this.addHtml(landed);
+        }
+        this.LGel.trigger(lGEvents.afterSlide, {
+          prevIndex: flight.committedFrom,
+          index: landed,
+          fromTouch: false,
+          fromThumb: flight.fromThumb
+        });
+      }
+    }
     updateCurrentCounter(index) {
-      this.getElementById("lg-counter-current").html(index + 1 + "");
+      this.getElementById("lg-counter-current").find(".lg-counter-text").html(index + 1 + " ");
+      if (!this.travel) {
+        this.renderCounterRoll({ numbers: [index], offset: 0 });
+      }
     }
     /**
      * Plain-text caption of a slide for the aria-live announcer. Resolves
@@ -2940,6 +5459,7 @@
       this.getElementById("lg-counter-all").html(
         this.galleryItems.length + ""
       );
+      this.sizeCounter();
     }
     getSlideType(item) {
       if (item.__slideVideoInfo) {
@@ -2952,12 +5472,20 @@
     }
     /** Stop a running release spring; visuals stay at the live frame. */
     stopSlideSpring() {
+      var _a;
       if (this.cancelSlideSpring) {
         this.cancelSlideSpring();
         this.cancelSlideSpring = void 0;
       }
+      this.releaseSpring = void 0;
+      if (this.flight) {
+        (_a = this.cancelFlight) == null ? void 0 : _a.call(this);
+        this.cancelFlight = void 0;
+        this.settleFlight();
+      }
     }
     touchMove(startCoords, endCoords, e) {
+      var _a, _b;
       const distanceX = endCoords.pageX - startCoords.pageX;
       const distanceY = endCoords.pageY - startCoords.pageY;
       this.swipeSamples = pushVelocitySample(this.swipeSamples, {
@@ -2965,11 +5493,7 @@
         y: endCoords.pageY,
         t: Date.now()
       });
-      this.swipeDirection = getSwipeAxis(
-        distanceX,
-        distanceY,
-        this.swipeDirection
-      );
+      this.swipeDirection = ((_a = this.flight) == null ? void 0 : _a.held) ? "horizontal" : getSwipeAxis(distanceX, distanceY, this.swipeDirection);
       if (!this.swipeDirection) {
         return;
       }
@@ -2977,23 +5501,40 @@
       if (this.swipeDirection === "horizontal") {
         e == null ? void 0 : e.preventDefault();
         this.outer.addClass("lg-dragging");
-        const transforms = getHorizontalDragTransforms(
-          this.getEdgeDragDelta(distanceX),
-          $currentSlide.get().offsetWidth,
-          this.getDirection()
+        if (hasInnerFrame(getDragMode(this.settings.mode))) {
+          this.endRefit();
+        }
+        if ((_b = this.flight) == null ? void 0 : _b.held) {
+          this.moveCaughtFlight(distanceX);
+          return;
+        }
+        const width = $currentSlide.get().offsetWidth;
+        const rendered = this.getEdgeDragDelta(distanceX, width);
+        this.applyDragFrame(
+          $currentSlide,
+          this.outer.find(".lg-prev-slide").first(),
+          this.outer.find(".lg-next-slide").first(),
+          rendered,
+          width
         );
-        $currentSlide.css("transform", transforms.current);
-        this.outer.find(".lg-prev-slide").first().css("transform", transforms.prev);
-        this.outer.find(".lg-next-slide").first().css("transform", transforms.next);
+        const offset = this.slideOffset(rendered, width);
+        this.engine().move(this.dragBase + offset);
+        this.dragCaption(this.dragBase, offset);
       } else if (this.swipeDirection === "vertical") {
         if (this.settings.swipeToClose) {
           e == null ? void 0 : e.preventDefault();
           this.$container.addClass("lg-dragging-vertical");
-          const effects = getVerticalDragEffects(
+          const effects = getCloseDragEffects(
+            distanceX,
             distanceY,
             window.innerWidth,
             window.innerHeight
           );
+          this.closeDragPose = {
+            x: effects.x,
+            y: effects.y,
+            scale: effects.scale
+          };
           this.$backdrop.css("opacity", effects.backdropOpacity);
           $currentSlide.css("transform", effects.transform);
           if (effects.hideUi) {
@@ -3003,10 +5544,11 @@
       }
     }
     /**
-     * The horizontal delta as rendered: rubber-banded when the drag
-     * points past the first/last slide with nothing there (loop counts).
+     * The horizontal delta as rendered: the edge wall, with the slide
+     * width as its limit, when the drag points past the first/last
+     * slide with nothing there (loop counts).
      */
-    getEdgeDragDelta(distanceX) {
+    getEdgeDragDelta(distanceX, slideWidth) {
       const count = this.galleryItems.length;
       return getEdgeFrictionedDelta(
         distanceX,
@@ -3022,7 +5564,8 @@
           count,
           this.settings.loop
         ) !== null,
-        this.getDirection()
+        this.getDirection(),
+        slideWidth
       );
     }
     /** Resolved reading direction ('auto' is resolved at init). */
@@ -3042,24 +5585,98 @@
       const $next = this.outer.find(".lg-next-slide").first();
       const width = $currentSlide.get().offsetWidth;
       this.stopSlideSpring();
-      this.cancelSlideSpring = runSprings(
-        [{ from: deltaX, velocity: velocityX, target: 0 }],
-        ([x]) => {
-          const transforms = getHorizontalDragTransforms(
-            x,
-            width,
-            this.getDirection()
+      const engine = this.engine();
+      engine.move(this.dragBase + this.slideOffset(deltaX, width));
+      engine.release(this.dragBase, this.slideVelocity(velocityX, width));
+      const base = this.dragBase;
+      const offset = engine.state.position - base;
+      this.releaseSpring = {
+        base,
+        to: this.dragCaptionTravel(base, offset).to,
+        direction: offset > 0 ? "next" : "prev",
+        $current: $currentSlide,
+        $prev,
+        $next,
+        width
+      };
+      this.cancelSlideSpring = runPositionFlight(
+        engine,
+        (step) => {
+          const { to, travel } = this.dragCaptionTravel(
+            base,
+            step.state.position - base
           );
-          $currentSlide.css("transform", transforms.current);
-          $prev.css("transform", transforms.prev);
-          $next.css("transform", transforms.next);
+          this.syncCaption(base, to, travel);
+          this.notifyPosition(base, to, travel, "flight");
         },
         () => {
           this.cancelSlideSpring = void 0;
+          this.releaseSpring = void 0;
           this.endDragVisuals();
+        },
+        {
+          elements: [
+            $currentSlide.get(),
+            $prev.get(),
+            $next.get(),
+            this.captionEl(),
+            ...innerWraps(getDragMode(this.settings.mode), [
+              $currentSlide.get(),
+              $prev.get(),
+              $next.get()
+            ])
+          ],
+          render: (position) => {
+            this.applySlideFrame(
+              $currentSlide,
+              $prev,
+              $next,
+              position - base,
+              width
+            );
+            this.applyCaptionStyle(
+              this.dragCaptionTravel(base, position - base).travel
+            );
+          }
         }
       );
       return true;
+    }
+    /** A finger delta (px) as slide units: one slide is the commit distance. */
+    slideOffset(deltaX, width) {
+      const commit = getDragCommitDistance(
+        getDragMode(this.settings.mode),
+        width
+      );
+      if (!commit) {
+        return 0;
+      }
+      return -deltaX * (this.getDirection() === "rtl" ? -1 : 1) / commit;
+    }
+    /** A finger velocity (px/ms) as slide units per ms. */
+    slideVelocity(velocityX, width) {
+      return this.slideOffset(velocityX, width);
+    }
+    /**
+     * Write one gesture frame to the current slide and its neighbors:
+     * transform and opacity in the mode's drag geometry (see
+     * `getDragFrame`). Inline opacity is what keeps a crossfade mode's
+     * hidden neighbor hidden while lg-dragging has the transitions off.
+     */
+    applyDragFrame($current, $prev, $next, deltaX, width) {
+      const frame = getDragFrame(
+        getDragMode(this.settings.mode),
+        deltaX,
+        width,
+        this.getDirection(),
+        this.settings.motion
+      );
+      if (this.outer.hasClass("lg-zoomed")) {
+        frame.current.inner = void 0;
+      }
+      writeSlideStyle($current.get(), frame.current);
+      writeSlideStyle($prev.get(), frame.prev);
+      writeSlideStyle($next.get(), frame.next);
     }
     /**
      * Carry the release velocity into a gesture navigation: navigate
@@ -3086,23 +5703,62 @@
       if (this.index === prevIndex) {
         return this.springSlidesBack(deltaX, velocityX);
       }
-      const target = (verdict === "next" ? -1 : 1) * (this.getDirection() === "rtl" ? -1 : 1) * (width * 115 / 110);
       this.stopSlideSpring();
-      this.cancelSlideSpring = runSprings(
-        [{ from: deltaX, velocity: velocityX, target }],
-        ([x]) => {
-          const transforms = getHorizontalDragTransforms(
-            x,
-            width,
-            this.getDirection()
+      const engine = this.engine();
+      const base = this.dragBase;
+      engine.move(base + this.slideOffset(deltaX, width));
+      engine.release(
+        base + (verdict === "next" ? 1 : -1),
+        this.slideVelocity(velocityX, width)
+      );
+      this.releaseSpring = {
+        base,
+        to: this.index,
+        direction: verdict,
+        $current,
+        $prev,
+        $next,
+        width
+      };
+      this.cancelSlideSpring = runPositionFlight(
+        engine,
+        (step) => {
+          const { to, travel } = this.dragCaptionTravel(
+            base,
+            step.state.position - base
           );
-          $current.css("transform", transforms.current);
-          $prev.css("transform", transforms.prev);
-          $next.css("transform", transforms.next);
+          this.syncCaption(base, to, travel);
+          this.notifyPosition(base, to, travel, "flight");
         },
         () => {
           this.cancelSlideSpring = void 0;
+          this.releaseSpring = void 0;
           this.endDragVisuals();
+        },
+        {
+          elements: [
+            $current.get(),
+            $prev.get(),
+            $next.get(),
+            this.captionEl(),
+            ...innerWraps(getDragMode(this.settings.mode), [
+              $current.get(),
+              $prev.get(),
+              $next.get()
+            ])
+          ],
+          render: (position) => {
+            this.applySlideFrame(
+              $current,
+              $prev,
+              $next,
+              position - base,
+              width
+            );
+            this.applyCaptionStyle(
+              this.dragCaptionTravel(base, position - base).travel
+            );
+          }
         }
       );
       return true;
@@ -3115,9 +5771,116 @@
      * that snap instead, and the outgoing slide is seen travelling back
      * toward the centre while its fade is still running.
      */
+    /**
+     * The end bump: a navigation asked for past the first or last slide
+     * (no loop) kicks the current slide with a velocity impulse on the
+     * bounce spring and hands it back at rest. Transform only, on the
+     * current slide alone, and a pointer down interrupts it like any
+     * slide spring.
+     */
+    bumpEdge(side) {
+      const $current = this.getSlideItem(this.index);
+      const current = $current.get();
+      if (!current) {
+        return;
+      }
+      this.stopSlideSpring();
+      this.outer.addClass("lg-dragging");
+      this.cancelSlideSpring = runSprings(
+        [
+          __spreadProps(__spreadValues({}, MOTION_SPRINGS.bounce), {
+            from: 0,
+            velocity: getEndBumpVelocity(side, this.getDirection()),
+            target: 0
+          })
+        ],
+        ([x]) => {
+          $current.css("transform", `translate3d(${x}px, 0px, 0px)`);
+        },
+        () => {
+          this.cancelSlideSpring = void 0;
+          $current.css("transform", "");
+          void this.outer.get().offsetHeight;
+          this.outer.removeClass("lg-dragging");
+        },
+        { elements: [current] }
+      );
+    }
+    /**
+     * The swipe-to-close flight: x, y and scale on the exit springs,
+     * seeded with the release velocity and aimed at the thumbnail's
+     * pose. The backdrop reads the flight's progress, so the two share
+     * one clock; with no thumbnail the slide keeps going along the
+     * throw and fades with its progress.
+     */
+    flyClose(pose, velocity, target, imageSize, boxes = []) {
+      var _a;
+      const $slide = this.getSlideItem(this.index);
+      const slide = $slide.get();
+      const backdrop = this.$backdrop.get();
+      const backdropStart = parseFloat(backdrop.style.opacity);
+      const backdropFrom = Number.isFinite(backdropStart) ? backdropStart : 1;
+      const { tracks: slideTracks, fade } = getCloseFlightTracks({
+        from: pose,
+        velocity,
+        target: target != null ? target : null,
+        viewportHeight: window.innerHeight
+      });
+      const boxEls = boxes.map((box) => box.el);
+      const tracks = [
+        ...slideTracks,
+        ...getBoxFlightTracks(
+          boxes,
+          MOTION_SPRINGS.flightOut,
+          MOTION_SPRINGS.flightOutY
+        )
+      ];
+      this.closeFlightBoxes = boxEls;
+      this.holdFlightBoxes(boxEls);
+      const scaleTrack = tracks[2];
+      const shadow = this.mountFlightShadow(
+        $slide,
+        imageSize != null ? imageSize : this.currentImageSize
+      );
+      this.$backdrop.css("transition-duration", "0ms");
+      const render = (values) => {
+        const [x, y, scaleX, scaleY] = values;
+        const progress = getFlightProgress(
+          scaleX,
+          scaleTrack.from,
+          scaleTrack.target
+        );
+        slide.style.transform = `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+        if (fade) {
+          slide.style.opacity = String(1 - progress);
+        }
+        backdrop.style.opacity = String(backdropFrom * (1 - progress));
+        shadow.style.opacity = String(
+          getFlightShadowOpacity(progress, true)
+        );
+        this.writeFlightBoxes(boxEls, values);
+      };
+      (_a = this.cancelCloseFlight) == null ? void 0 : _a.call(this);
+      render(tracks.map((track) => track.from));
+      this.cancelCloseFlight = runSprings(
+        tracks,
+        render,
+        () => {
+          var _a2;
+          this.cancelCloseFlight = void 0;
+          (_a2 = this.onCloseFlightDone) == null ? void 0 : _a2.call(this);
+        },
+        { elements: [slide, backdrop, shadow, ...boxEls] }
+      );
+    }
     endDragVisuals() {
       this.outer.find(".lg-item").removeAttr("style");
-      if (this.settings.mode !== "lg-slide") {
+      if (hasInnerFrame(getDragMode(this.settings.mode))) {
+        this.outer.find(".lg-item .lg-img-wrap").removeAttr("style");
+      }
+      this.clearCaptionFrame();
+      this.notifyPosition(this.index, this.index, 0, "rest");
+      if (getDragMode(this.settings.mode) !== this.settings.mode) {
         this.outer.removeClass("lg-slide");
       }
       void this.outer.get().offsetHeight;
@@ -3135,7 +5898,16 @@
       this.stopSlideSpring();
       this.$container.addClass("lg-dragging-vertical");
       this.cancelSlideSpring = runSprings(
-        [{ from: deltaY, velocity: velocityY, target: 0 }],
+        [
+          __spreadProps(__spreadValues({}, getReleaseSpring(
+            this.settings.motion,
+            this.settings.speed
+          )), {
+            from: deltaY,
+            velocity: velocityY,
+            target: 0
+          })
+        ],
         ([y]) => {
           const effects = getVerticalDragEffects(
             y,
@@ -3150,7 +5922,8 @@
           this.$container.removeClass("lg-dragging-vertical");
           this.endDragVisuals();
           this.$backdrop.css("opacity", 1);
-        }
+        },
+        { elements: [$currentSlide.get(), this.$backdrop.get()] }
       );
       return true;
     }
@@ -3159,15 +5932,23 @@
         this.swipeSamples,
         Date.now()
       );
-      if (this.settings.mode !== "lg-slide") {
+      if (getDragMode(this.settings.mode) !== this.settings.mode) {
         this.outer.addClass("lg-slide");
       }
       setTimeout(() => {
+        var _a, _b;
         this.$container.removeClass("lg-dragging-vertical");
         this.outer.removeClass("lg-hide-items").addClass("lg-components-open");
         let triggerClick = true;
         let springing = false;
-        if (this.swipeDirection === "horizontal") {
+        if (this.swipeDirection === "horizontal" && ((_a = this.flight) == null ? void 0 : _a.held)) {
+          triggerClick = false;
+          springing = true;
+          this.releaseCaughtFlight(
+            releaseVelocity.x,
+            endCoords.pageX - startCoords.pageX
+          );
+        } else if (this.swipeDirection === "horizontal") {
           const verdict = getSwipeReleaseVerdict({
             deltaX: endCoords.pageX - startCoords.pageX,
             velocityX: releaseVelocity.x,
@@ -3177,7 +5958,8 @@
             direction: this.getDirection()
           });
           const renderedDeltaX = this.getEdgeDragDelta(
-            endCoords.pageX - startCoords.pageX
+            endCoords.pageX - startCoords.pageX,
+            this.getSlideItem(this.index).get().offsetWidth
           );
           if (verdict === "next" || verdict === "prev") {
             triggerClick = false;
@@ -3202,9 +5984,19 @@
               swipeToClose: this.settings.swipeToClose
             }
           )) {
+            this.pendingFling = {
+              pose: (_b = this.closeDragPose) != null ? _b : {
+                x: endCoords.pageX - startCoords.pageX,
+                y: endCoords.pageY - startCoords.pageY,
+                scale: 1
+              },
+              velocity: releaseVelocity
+            };
+            this.closeDragPose = void 0;
             this.closeGallery();
             return;
           }
+          this.closeDragPose = void 0;
           if (this.settings.swipeToClose) {
             springing = this.springVerticalRestore(
               endCoords.pageY - startCoords.pageY,
@@ -3225,10 +6017,69 @@
         this.swipeDirection = void 0;
       });
       setTimeout(() => {
-        if (!this.outer.hasClass("lg-dragging") && this.settings.mode !== "lg-slide") {
+        if (!this.outer.hasClass("lg-dragging") && getDragMode(this.settings.mode) !== this.settings.mode) {
           this.outer.removeClass("lg-slide");
         }
       }, this.settings.speed + 100);
+    }
+    /**
+     * A second finger landed during a swipe: the swipe stands down. A
+     * flight the finger caught goes on from where it held it (as a
+     * release without a swipe); a slide it dragged springs home; a
+     * vertical drag restores; a finger that never moved leaves the
+     * engine at rest. Nothing stays grabbed, busy or dragging.
+     */
+    standDownSwipe(startCoords, endCoords, moved) {
+      var _a;
+      if ((_a = this.flight) == null ? void 0 : _a.held) {
+        this.releaseCaughtFlight(0, 0);
+      } else if (moved && this.swipeDirection) {
+        this.$container.removeClass("lg-dragging-vertical");
+        this.outer.removeClass("lg-hide-items").addClass("lg-components-open");
+        let springing = false;
+        if (this.swipeDirection === "horizontal") {
+          const width = this.getSlideItem(this.index).get().offsetWidth;
+          springing = this.springSlidesBack(
+            this.getEdgeDragDelta(
+              endCoords.pageX - startCoords.pageX,
+              width
+            ),
+            0
+          );
+        } else {
+          this.closeDragPose = void 0;
+          if (this.settings.swipeToClose) {
+            springing = this.springVerticalRestore(
+              endCoords.pageY - startCoords.pageY,
+              0
+            );
+          }
+        }
+        if (!springing) {
+          this.endDragVisuals();
+          this.$backdrop.css("opacity", 1);
+        }
+      } else if (!this.releaseSpring) {
+        this.engine().jump(this.index);
+      }
+      this.swipeDirection = void 0;
+    }
+    /**
+     * Whether a press lands on the slides. Any slide, not only the
+     * current one: during a flight the index has moved on at the midpoint
+     * while the finger still meets the outgoing slide. And while a flight
+     * or a release spring runs, anywhere on the stage: the gutter between
+     * two moving slides passes under the finger for a few frames, and a
+     * touch there means the slides as much as one on a photo.
+     */
+    isSlideTarget(target) {
+      var _a;
+      const el = target;
+      const inner = this.$inner.get();
+      if (!el || !inner.contains(el)) {
+        return false;
+      }
+      return !!((_a = el.closest) == null ? void 0 : _a.call(el, ".lg-item")) || !!this.flight || !!this.releaseSpring;
     }
     enableSwipe() {
       let startCoords = {};
@@ -3238,14 +6089,22 @@
       if (this.settings.enableSwipe) {
         this.$inner.on("touchstart.lg", (e) => {
           this.dragOrSwipeEnabled = true;
-          const $item = this.getSlideItem(this.index);
-          if (($LG(e.target).hasClass("lg-item") || $item.get().contains(e.target)) && !this.outer.hasClass("lg-zoomed") && !this.lgBusy && e.touches.length === 1) {
+          if (isSwiping && e.touches.length === 2) {
+            isSwiping = false;
+            this.touchAction = void 0;
+            this.standDownSwipe(startCoords, endCoords, isMoved);
+            isMoved = false;
+            return;
+          }
+          if (this.isSlideTarget(e.target) && !this.outer.hasClass("lg-zoomed") && // Busy means "in flight, catchable": the finger may
+          // take a flight or a release spring over; nothing
+          // else may stack on it.
+          (!this.lgBusy || !!this.flight || !!this.releaseSpring) && e.touches.length === 1) {
             isSwiping = true;
             this.touchAction = "swipe";
             isMoved = false;
             endCoords = {};
-            this.stopSlideSpring();
-            this.manageSwipeClass();
+            this.beginSlideDrag();
             this.swipeSamples = [
               {
                 x: e.touches[0].pageX,
@@ -3284,6 +6143,15 @@
             isSwiping = false;
           }
         });
+        this.$inner.on("touchcancel.lg", () => {
+          if (this.touchAction !== "swipe") {
+            return;
+          }
+          this.touchAction = void 0;
+          isSwiping = false;
+          this.standDownSwipe(startCoords, endCoords, isMoved);
+          isMoved = false;
+        });
       }
     }
     enableDrag() {
@@ -3294,12 +6162,10 @@
       if (this.settings.enableDrag) {
         this.outer.on("mousedown.lg", (e) => {
           this.dragOrSwipeEnabled = true;
-          const $item = this.getSlideItem(this.index);
-          if ($LG(e.target).hasClass("lg-item") || $item.get().contains(e.target)) {
-            if (!this.outer.hasClass("lg-zoomed") && !this.lgBusy) {
+          if (this.isSlideTarget(e.target)) {
+            if (!this.outer.hasClass("lg-zoomed") && (!this.lgBusy || !!this.flight || !!this.releaseSpring)) {
               e.preventDefault();
-              this.stopSlideSpring();
-              this.manageSwipeClass();
+              this.beginSlideDrag();
               this.swipeSamples = [
                 { x: e.pageX, y: e.pageY, t: Date.now() }
               ];
@@ -3352,6 +6218,64 @@
         }
       });
     }
+    /**
+     * The finger takes the position. A flight in progress is caught
+     * where it is; otherwise the engine counts this drag from the
+     * current slide and the neighbours take their sides.
+     */
+    beginSlideDrag() {
+      if (this.flight) {
+        this.catchFlight();
+        return;
+      }
+      if (this.releaseSpring) {
+        this.catchReleaseSpring();
+        return;
+      }
+      this.stopSlideSpring();
+      this.dragBase = this.index;
+      this.engine().jump(this.index);
+      this.engine().grab();
+      this.manageSwipeClass();
+    }
+    /**
+     * The finger lands on the spring that follows a swipe (the slides
+     * still settling after its release, or snapping back): the spring
+     * stops where it is and becomes a held flight, so the drag goes on
+     * from the fractional position with the flight's own rules: the
+     * midpoint commit, the release by momentum, the classes landing at
+     * rest. The swipe's commit stands; a drag back across the midpoint
+     * navigates back.
+     */
+    catchReleaseSpring() {
+      var _a;
+      const spring = this.releaseSpring;
+      (_a = this.cancelSlideSpring) == null ? void 0 : _a.call(this);
+      this.cancelSlideSpring = void 0;
+      this.releaseSpring = void 0;
+      const engine = this.engine();
+      engine.grab();
+      this.lgBusy = true;
+      this.endRefit();
+      this.cancelFlight = void 0;
+      this.flight = {
+        from: spring.base,
+        base: spring.base,
+        to: spring.to,
+        direction: spring.direction,
+        fromThumb: false,
+        $outgoing: spring.$current,
+        $prev: spring.$prev,
+        $next: spring.$next,
+        width: spring.width,
+        committedFrom: null,
+        held: true,
+        heldAt: engine.state.position,
+        // A navigation spring heads for the far slide, a snap-back
+        // for the slide it left.
+        heading: engine.state.target === spring.base ? "from" : "to"
+      };
+    }
     manageSwipeClass() {
       let _touchNext = this.index + 1;
       let _touchPrev = this.index - 1;
@@ -3384,23 +6308,19 @@
       }
       if (!this.lgBusy) {
         if (this.index + 1 < this.galleryItems.length) {
-          this.index++;
+          const target = this.index + 1;
           this.LGel.trigger(lGEvents.beforeNextSlide, {
-            index: this.index
+            index: target
           });
-          this.slide(this.index, !!fromTouch, false, "next");
+          this.slide(target, !!fromTouch, false, "next");
         } else {
           if (_loop) {
-            this.index = 0;
             this.LGel.trigger(lGEvents.beforeNextSlide, {
-              index: this.index
+              index: 0
             });
-            this.slide(this.index, !!fromTouch, false, "next");
+            this.slide(0, !!fromTouch, false, "next");
           } else if (this.settings.slideEndAnimation && !fromTouch) {
-            this.outer.addClass("lg-right-end");
-            setTimeout(() => {
-              this.outer.removeClass("lg-right-end");
-            }, 400);
+            this.bumpEdge("next");
           }
         }
       }
@@ -3422,25 +6342,22 @@
       }
       if (!this.lgBusy) {
         if (this.index > 0) {
-          this.index--;
+          const target = this.index - 1;
           this.LGel.trigger(lGEvents.beforePrevSlide, {
-            index: this.index,
+            index: target,
             fromTouch
           });
-          this.slide(this.index, !!fromTouch, false, "prev");
+          this.slide(target, !!fromTouch, false, "prev");
         } else {
           if (_loop) {
-            this.index = this.galleryItems.length - 1;
+            const target = this.galleryItems.length - 1;
             this.LGel.trigger(lGEvents.beforePrevSlide, {
-              index: this.index,
+              index: target,
               fromTouch
             });
-            this.slide(this.index, !!fromTouch, false, "prev");
+            this.slide(target, !!fromTouch, false, "prev");
           } else if (this.settings.slideEndAnimation && !fromTouch) {
-            this.outer.addClass("lg-left-end");
-            setTimeout(() => {
-              this.outer.removeClass("lg-left-end");
-            }, 400);
+            this.bumpEdge("prev");
           }
         }
       }
@@ -3609,6 +6526,26 @@
       }
     }
     /**
+     * Close from a pose the current slide is held at, with the velocity
+     * it has: the close flight continues from there, seeded like a
+     * swipe-to-close release, instead of starting from rest. A plugin's
+     * gesture that shrinks the photo under fit (the zoom plugin's pinch)
+     * closes this way; the image is centred in the slide, so the
+     * image's scale and pan read as the slide's. Nothing closes when
+     * the gallery is not closable.
+     *
+     * @param pose - The slide's translation (px) and scale, 1 at rest
+     * @param velocity - The release velocity, px per ms
+     * @return the estimated time to close completely, like closeGallery
+     */
+    closeGalleryFrom(pose, velocity) {
+      if (!this.lgOpened || !this.settings.closable) {
+        return 0;
+      }
+      this.pendingFling = { pose, velocity };
+      return this.closeGallery();
+    }
+    /**
      * Close lightGallery if it is opened.
      *
      * @description If closable is false in the settings, you need to pass true via closeGallery method to force close gallery
@@ -3620,55 +6557,192 @@
      *
      */
     closeGallery(force) {
+      var _a, _b;
       if (!this.lgOpened || !this.settings.closable && !force) {
         return 0;
       }
       this.LGel.trigger(lGEvents.beforeClose);
+      this.endRefit();
+      this.restImageRect = void 0;
       if (this.settings.resetScrollPosition && !this.settings.hideScrollbar) {
         $LG(window).scrollTop(this.prevScrollTop);
       }
       const currentItem = this.items[this.index];
       let transform;
+      let originPose;
+      let imageSize;
+      let springFlight;
       if (this.zoomFromOrigin && currentItem) {
         const { top, bottom } = this.mediaContainerPosition;
         const { __slideVideoInfo, poster } = this.galleryItems[this.index];
-        const imageSize = utils.getSize(
+        imageSize = utils.getSize(
           currentItem,
           this.outer,
           top + bottom,
           __slideVideoInfo && poster && this.settings.videoMaxSize
         );
-        transform = this.getOriginTransform(currentItem, imageSize);
+        originPose = utils.getOriginPose(
+          currentItem,
+          this.outer,
+          top,
+          bottom,
+          imageSize
+        );
+        transform = originPose ? this.getOriginTransform(currentItem, imageSize) : void 0;
+        springFlight = this.getSpringFlight(
+          currentItem,
+          transform,
+          imageSize
+        );
       }
-      if (!transform) {
+      const closePose = (_a = springFlight == null ? void 0 : springFlight.pose) != null ? _a : originPose;
+      const closeBoxes = ((_b = springFlight == null ? void 0 : springFlight.boxes) != null ? _b : []).map(
+        (box) => ({
+          el: box.el,
+          from: { x: 0, y: 0 },
+          velocity: { x: 0, y: 0 },
+          target: { x: box.x, y: box.y }
+        })
+      );
+      let fling = this.pendingFling;
+      this.pendingFling = void 0;
+      if (this.cancelOpenFlight && this.openFlightTracks) {
+        const elapsed = this.cancelOpenFlight();
+        const { values, velocities } = getFlightStateAt(
+          this.openFlightTracks,
+          elapsed
+        );
+        this.cancelOpenFlight = void 0;
+        this.openFlightTracks = void 0;
+        this.openFlightLanded = [];
+        fling = fling != null ? fling : {
+          pose: { x: values[0], y: values[1], scale: values[2] },
+          velocity: { x: velocities[0], y: velocities[1] }
+        };
+        this.openFlightBoxes.forEach((el, i) => {
+          const from = { x: values[4 + 2 * i], y: values[5 + 2 * i] };
+          const velocity = {
+            x: velocities[4 + 2 * i],
+            y: velocities[5 + 2 * i]
+          };
+          const box = closeBoxes.find((entry) => entry.el === el);
+          if (box) {
+            box.from = from;
+            box.velocity = velocity;
+          } else {
+            closeBoxes.push({
+              el,
+              from,
+              velocity,
+              target: { x: 0, y: 0 }
+            });
+          }
+        });
+        this.openFlightBoxes = [];
+      }
+      const springClose = !fling && !!springFlight;
+      if (fling) {
+        this.outer.addClass("lg-closing lg-zoom-from-image lg-dragging");
+        this.getSlideItem(this.index).addClass("lg-start-end-progress");
+        this.flyClose(
+          fling.pose,
+          fling.velocity,
+          closePose,
+          imageSize,
+          closeBoxes
+        );
+        transform = transform != null ? transform : getCenterCloseTransform();
+      } else if (!transform) {
         transform = getCenterCloseTransform();
         this.outer.addClass("lg-close-to-center");
       }
-      if (transform) {
-        this.outer.addClass("lg-closing lg-zoom-from-image");
-        this.getSlideItem(this.index).addClass("lg-start-end-progress").css(
-          "transition-duration",
-          this.settings.startAnimationDuration + "ms"
-        ).css("transform", transform);
+      const chromeExit = fling ? 0 : getChromeTiming(
+        this.settings.startAnimationDuration,
+        this.settings.motion
+      ).exitMs;
+      const flightTransform = transform;
+      const startFlight = () => {
+        if (fling) ;
+        else if (springClose) {
+          this.outer.addClass("lg-zoom-from-image lg-dragging");
+          const $slide = this.getSlideItem(this.index);
+          $slide.addClass("lg-start-end-progress");
+          $slide.get().style.transitionProperty = "none";
+          this.flyClose(
+            { x: 0, y: 0, scale: 1 },
+            { x: 0, y: 0 },
+            closePose,
+            imageSize,
+            closeBoxes
+          );
+        } else if (flightTransform) {
+          this.outer.addClass("lg-zoom-from-image");
+          this.getSlideItem(this.index).addClass("lg-start-end-progress").css(
+            "transition-duration",
+            this.settings.startAnimationDuration + "ms"
+          ).css("transform", flightTransform);
+        } else {
+          this.outer.addClass("lg-hide-items");
+          this.outer.removeClass("lg-zoom-from-image");
+        }
+        this.outer.removeClass("lg-visible");
+        this.$backdrop.removeClass("in");
+        if (!fling && !springClose) {
+          this.$backdrop.css("opacity", 0);
+        }
+      };
+      if (!fling) {
+        this.outer.addClass("lg-closing");
+      }
+      if (chromeExit > 0) {
+        clearTimeout(this.closeFlightTimer);
+        this.closeFlightTimer = setTimeout(() => {
+          var _a2;
+          this.closeFlightTimer = void 0;
+          if (!((_a2 = this.outer.get()) == null ? void 0 : _a2.isConnected)) {
+            return;
+          }
+          startFlight();
+        }, chromeExit);
       } else {
-        this.outer.addClass("lg-hide-items");
-        this.outer.removeClass("lg-zoom-from-image");
+        startFlight();
       }
       this.destroyModules();
+      if (this.cancelFlight) {
+        this.cancelFlight();
+        this.cancelFlight = void 0;
+        this.flight = void 0;
+      }
+      this.lgBusy = false;
       this.lGalleryOn = false;
       this.isDummyImageRemoved = false;
       this.zoomFromOrigin = this.settings.zoomFromOrigin;
       clearTimeout(this.hideBarTimeout);
       this.hideBarTimeout = false;
       $LG("html").removeClass("lg-on");
-      this.outer.removeClass("lg-visible lg-components-open");
-      this.$backdrop.removeClass("in").css("opacity", 0);
-      const removeTimeout = transform ? Math.max(
+      this.outer.removeClass("lg-components-open");
+      const springs = !!fling || springClose;
+      const removeTimeout = chromeExit + (springs ? getCloseFlightDuration() + 50 : transform ? Math.max(
         this.settings.startAnimationDuration,
         this.settings.backdropDuration
-      ) : this.settings.backdropDuration;
+      ) : this.settings.backdropDuration);
       this.$container.removeClass("lg-show-in");
-      setTimeout(() => {
+      let finished = false;
+      const finish = () => {
+        var _a2;
+        if (finished) {
+          return;
+        }
+        finished = true;
+        if (springs) {
+          this.onCloseFlightDone = void 0;
+          (_a2 = this.cancelCloseFlight) == null ? void 0 : _a2.call(this);
+          this.cancelCloseFlight = void 0;
+          this.outer.removeClass("lg-dragging");
+        }
+        this.removeFlightShadow();
+        this.releaseFlightBoxes(this.closeFlightBoxes);
+        this.closeFlightBoxes = [];
         if (transform) {
           this.outer.removeClass("lg-zoom-from-image");
         }
@@ -3700,7 +6774,13 @@
         }
         this.prevActiveElement = void 0;
         this.lgOpened = false;
-      }, removeTimeout + 100);
+      };
+      if (springs) {
+        this.onCloseFlightDone = finish;
+        setTimeout(finish, (removeTimeout + 100) * 4);
+      } else {
+        setTimeout(finish, removeTimeout + 100);
+      }
       return removeTimeout + 100;
     }
     initModules() {
@@ -3763,6 +6843,15 @@
     }
     destroyGallery() {
       var _a;
+      this.clearSlideTimers();
+      if (this.motionPreferenceQuery && this.onMotionPreferenceChange) {
+        this.motionPreferenceQuery.removeEventListener(
+          "change",
+          this.onMotionPreferenceChange
+        );
+        this.motionPreferenceQuery = void 0;
+        this.onMotionPreferenceChange = void 0;
+      }
       this.destroyModules(true);
       if (!this.settings.dynamic) {
         this.invalidateItems();
@@ -3800,6 +6889,8 @@
     return new LightGallery(el, options);
   }
   lightGallery.setLicenseKey = setLicenseKey;
+  lightGallery.getSpringTransition = getSpringTransition;
+  lightGallery.supportsLinearEasing = supportsLinearEasing;
   return lightGallery;
 });
 //# sourceMappingURL=lightgallery.umd.js.map

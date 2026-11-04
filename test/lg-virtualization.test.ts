@@ -10,6 +10,7 @@ import lightGallery from '../src';
 import { LightGallery } from '../src/lightgallery';
 import { LightGallerySettings } from '../src/lg-settings';
 import Thumbnail from '../src/plugins/thumbnail/lg-thumbnail';
+import { getRubberBand } from '@lightgallery/headless';
 
 function buildGallery(count: number): void {
     document.body.innerHTML = `<div id="lightGallery">${Array.from(
@@ -262,13 +263,14 @@ describe('thumbnail strip physics (vanilla)', () => {
         settleSpring();
         expect(trackX()).toBe(-1050);
 
-        // Rubber band: dragging right past the leading edge compresses
-        // the overshoot; the release spring pulls it back to the bound.
+        // Rubber band: dragging right past the leading edge meets the
+        // edge wall; the release spring pulls it back to the bound.
         fireMouse(track, 'mousedown', 100);
         jest.advanceTimersByTime(16);
         fireMouse(window, 'mousemove', 1300);
-        // raw = 1050 - 1200 = -150 → elastic -52.5 → transform +52.5.
-        expect(trackX()).toBeCloseTo(52.5, 1);
+        // raw = 1050 - 1200 = -150 → the wall with the whole 1050 px
+        // strip as its limit (jsdom strip width 0) → transform +76.5.
+        expect(trackX()).toBeCloseTo(-getRubberBand(-150, 1050), 1);
         fireMouse(window, 'mouseup', 1300);
         settleSpring();
         expect(trackX()).toBeCloseTo(0, 5);

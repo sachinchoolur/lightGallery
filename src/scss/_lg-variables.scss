@@ -35,7 +35,8 @@ $lg-progress-bar-height: 5px !default;
 // paths
 $lg-path-images: '../images' !default;
 
-// Zoom plugin
+// Zoom plugin. The zoom toggles run on springs and no longer read this;
+// it stays so a `with` override of it keeps compiling.
 $zoom-transition-duration: 0.5s !default;
 
 // Sub html - titile
@@ -49,6 +50,8 @@ $lg-sub-html-color: #eee !default;
 // thumbnail toggle button
 $lg-thumb-toggle-bg: #0d0a0a !default;
 $lg-thumb-toggle-color: $lg-icon-color !default;
+// The ring that marks the current thumbnail.
+$lg-thumb-ring-color: #fff !default;
 $lg-thumb-bg: #0d0a0a !default;
 $lg-thumb-container-height: 100px;
 

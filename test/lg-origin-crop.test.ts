@@ -26,6 +26,10 @@ describe('origin crop plugin', () => {
         const match = /scale3d\(([^,]+), ([^,]+), 1\)/.exec(value);
         return match ? [parseFloat(match[1]), parseFloat(match[2])] : [];
     };
+    const translateX = (value: string) => {
+        const match = /translate3d\(([-\d.e]+)px/.exec(value);
+        return match ? parseFloat(match[1]) : NaN;
+    };
     // Mutation records and the plugin's close step arrive on microtasks,
     // as they do in a browser at the end of each task.
     const flush = async () => {
@@ -187,18 +191,26 @@ describe('origin crop plugin', () => {
             /^translate3d\(-450px, -350px, 0\)/,
         );
 
-        // The core flips the slide to rest; the boxes open with it, on
-        // the slide's duration.
-        await step(100);
-        expect(item.style.transform).toBe(REST);
+        // The springs fly the slide and the boxes together: mid-flight
+        // both sit between the crop and rest, with no transition of their
+        // own (the core writes every frame).
+        await step(150);
+        const [midScale] = scales(item.style.transform);
+        expect(midScale).toBeGreaterThan(0.15);
+        expect(midScale).toBeLessThan(1);
+        const outerMid = translateX(outerBox().style.transform);
+        expect(outerMid).toBeGreaterThan(-800);
+        expect(outerMid).toBeLessThan(0);
+        const innerMid = translateX(innerBox().style.transform);
+        expect(innerMid).toBeGreaterThan(0);
+        expect(innerMid).toBeLessThan(900);
         [outerBox(), innerBox()].forEach((box) => {
-            expect(box.style.transform).toBe(REST);
-            expect(box.style.transitionProperty).toBe('transform');
-            expect(box.style.transitionDuration).toBe('400ms');
+            expect(box.style.overflow).toBe('hidden');
+            expect(box.style.transitionProperty).toBe('none');
         });
 
-        // The core settles the flight; the boxes let go.
-        await step(500);
+        // At rest the slide is itself again and the boxes let go.
+        await step(1500);
         expect(item.getAttribute('style')).toBeNull();
         [outerBox(), innerBox()].forEach((box) => {
             expect(box.style.transform).toBe('');
@@ -307,30 +319,44 @@ describe('origin crop plugin', () => {
         const lg = init();
         trigger(0).click();
         await step(0);
-        await step(100);
-        await step(500);
+        await step(1500);
         const item = currentItem();
         expect(outerBox().style.transform).toBe('');
 
         lg.closeGallery();
-        await flush();
+        // The chrome leaves first; the flight starts once it has gone,
+        // from rest, the boxes cropping with no transition of their own.
+        await step(150);
         expect(item).toHaveClass('lg-start-end-progress');
-        const [scaleX, scaleY] = scales(item.style.transform);
-        expect(scaleX).toBeCloseTo(0.15, 5);
-        expect(scaleY).toBeCloseTo(0.15, 5);
-        expect(item.style.transform).toMatch(
-            /^translate3d\(-450px, -350px, 0\)/,
-        );
-        expect(outerBox().style.transform).toBe(OUTER_START);
-        expect(innerBox().style.transform).toBe(INNER_START);
+        // A few milliseconds into the flight: just off rest.
+        expect(scales(item.style.transform)[0]).toBeGreaterThan(0.98);
         [outerBox(), innerBox()].forEach((box) => {
             expect(box.style.overflow).toBe('hidden');
-            expect(box.style.transitionProperty).toBe('transform');
-            expect(box.style.transitionDuration).toBe('400ms');
+            expect(box.style.transitionProperty).toBe('none');
+            expect(Math.abs(translateX(box.style.transform))).toBeLessThan(10);
         });
 
+        // Mid-flight the boxes close in with the slide.
+        await step(120);
+        expect(scales(item.style.transform)[0]).toBeLessThan(1);
+        const outerMid = translateX(outerBox().style.transform);
+        expect(outerMid).toBeLessThan(0);
+        expect(outerMid).toBeGreaterThan(-800);
+
+        // Landing: the window's pose and the crop, within the springs'
+        // rest band.
+        await step(330);
+        const [scaleX, scaleY] = scales(item.style.transform);
+        expect(scaleX).toBeCloseTo(0.15, 1);
+        expect(scaleY).toBeCloseTo(0.15, 1);
+        expect(translateX(outerBox().style.transform)).toBeCloseTo(-800, -1);
+        expect(translateX(innerBox().style.transform)).toBeCloseTo(900, -1);
+
         // Gone: the boxes are inert again for the next open.
-        await step(600);
+        await step(1500);
+        expect(document.querySelector('.lg-outer')).not.toHaveClass(
+            'lg-closing',
+        );
         [outerBox(), innerBox()].forEach((box) => {
             expect(box.style.transform).toBe('');
             expect(box.style.overflow).toBe('');
@@ -341,13 +367,20 @@ describe('origin crop plugin', () => {
         const lg = init();
         trigger(0).click();
         await step(0);
+        await step(100);
+        const before = translateX(outerBox().style.transform);
+        expect(before).toBeGreaterThan(-800);
+        expect(before).toBeLessThan(0);
         lg.closeGallery();
         await flush();
-        expect(outerBox().style.transform).toBe(OUTER_START);
-        expect(outerBox().style.transitionProperty).toBe('transform');
-        // The opening flip no longer moves the stage.
-        await step(100);
-        expect(outerBox().style.transform).toBe(OUTER_START);
+        // The close starts at once, from where the open left the boxes:
+        // no jump, no transition of their own.
+        expect(translateX(outerBox().style.transform)).toBeCloseTo(before, 0);
+        expect(outerBox().style.transitionProperty).toBe('none');
+        // They close back onto the crop with the slide, then let go.
+        await step(1500);
+        expect(outerBox().style.transform).toBe('');
+        expect(outerBox().style.overflow).toBe('');
     });
 
     it('lets go of the core on destroy', () => {
@@ -357,6 +390,7 @@ describe('origin crop plugin', () => {
         expect(lg.getOriginTransform).toBe(
             LightGallery.prototype.getOriginTransform,
         );
+        expect(lg.getOriginFlight).toBe(LightGallery.prototype.getOriginFlight);
         expect(lg.getDummyImgStyles).toBe(
             LightGallery.prototype.getDummyImgStyles,
         );

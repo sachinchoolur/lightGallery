@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, viewport-fit=cover"
+        />
+        <title>feel lab gallery</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                background: #111;
+                color: #ddd;
+                font-family: system-ui, sans-serif;
+            }
+            /* The document never grows: the frame keeps the viewport size on iOS. */
+            .scroll {
+                position: fixed;
+                inset: 0;
+                overflow: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            .grid {
+                display: grid;
+                grid-template-columns: repeat(2, 1fr);
+                gap: 6px;
+                padding: 64px 12px 24px;
+            }
+            .grid a {
+                display: block;
+                aspect-ratio: 4 / 3;
+                overflow: hidden;
+                border-radius: 6px;
+                background: #222;
+            }
+            .grid img {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+                display: block;
+            }
+            .status {
+                position: fixed;
+                left: 12px;
+                bottom: 12px;
+                font-size: 12px;
+                opacity: 0.6;
+                pointer-events: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="scroll">
+            <div class="grid" id="gallery"></div>
+        </div>
+        <div class="status" id="status">loading…</div>
+        <script type="module">
+            import { score } from './score.mjs';
+
+            const params = new URLSearchParams(location.search);
+            const build = params.get('build') || 'new';
+            const config = await (await fetch('/config.json')).json();
+            const base = config.builds[build];
+            const status = document.getElementById('status');
+
+            // ---- the gallery --------------------------------------------------
+            const photos = [
+                ['aurora-station', 1050, 1400],
+                ['blue-hour-fjord', 1400, 875],
+                ['dune-sea', 1400, 933],
+                ['ember-ridge', 1400, 933],
+                ['glacier-noon', 1400, 933],
+                ['mist-valley', 1400, 1050],
+                ['red-mesa', 1400, 788],
+                ['saltpan-dawn', 1400, 788],
+            ];
+            const grid = document.getElementById('gallery');
+            grid.innerHTML = photos
+                .map(
+                    ([n, w, h]) =>
+                        `<a href="/reel/${n}.jpg" data-lg-size="${w}-${h}" data-sub-html="${n.replace(
+                            /-/g,
+                            ' ',
+                        )}"><img src="/reel/${n}-thumb.jpg" alt="${n}" loading="lazy" /></a>`,
+                )
+                .join('');
+
+            const css = (href) => {
+                const l = document.createElement('link');
+                l.rel = 'stylesheet';
+                l.href = href;
+                document.head.appendChild(l);
+            };
+            const js = (src) =>
+                new Promise((resolve, reject) => {
+                    const s = document.createElement('script');
+                    s.src = src;
+                    s.onload = resolve;
+                    s.onerror = () => reject(new Error(`failed ${src}`));
+                    document.head.appendChild(s);
+                });
+            for (const f of [
+                'lightgallery',
+                'lg-zoom',
+                'lg-rotate',
+                'lg-thumbnail',
+            ])
+                css(`${base}/css/${f}.css`);
+            try {
+                await js(`${base}/lightgallery.umd.js`);
+                await js(`${base}/plugins/zoom/lg-zoom.umd.js`);
+                await js(`${base}/plugins/rotate/lg-rotate.umd.js`);
+                await js(`${base}/plugins/thumbnail/lg-thumbnail.umd.js`);
+            } catch (e) {
+                status.textContent = e.message;
+                throw e;
+            }
+            const settings = Object.assign(
+                {
+                    plugins: [
+                        window.lgZoom,
+                        window.lgRotate,
+                        window.lgThumbnail,
+                    ],
+                    licenseKey: config.licenseKey || undefined,
+                },
+                config.settings || {},
+            );
+            const lg = window.lightGallery(grid, settings);
+            window.__lg = lg;
+            // embedded in the lab the shell shows the results; the frame
+            // stays silent so a blind A/B stays blind
+            const embedded = window.parent && window.parent !== window;
+            status.textContent = embedded
+                ? ''
+                : `${config.labels?.[build] || build}`;
+
+            // ---- the recorder ---------------------------------------------------
+            // Every rAF while a window is open: the frame gap, the tracked
+            // elements' transforms and the finger. Windows open on the first
+            // touch (or pointer) and close once the content has rested for
+            // REST_MS after the lift, or at MAX_MS.
+            const REST_MS = 320;
+            const MAX_MS = 4000;
+            // the current slide, its neighbours (the incoming slide of a
+            // transition still in flight), the zoom wrap and image, the backdrop
+            const SELECTORS = [
+                '.lg-item.lg-current',
+                '.lg-item.lg-current + .lg-item',
+                '.lg-item:has(+ .lg-item.lg-current)',
+                '.lg-item.lg-current .lg-img-wrap',
+                '.lg-item.lg-current img.lg-object',
+                '.lg-outer',
+                '.lg-item.lg-current .lg-img-rotate',
+            ];
+            const loafs = [];
+            try {
+                new PerformanceObserver((list) => {
+                    for (const e of list.getEntries())
+                        loafs.push({
+                            start: e.startTime,
+                            duration: e.duration,
+                            layout: (e.scripts || []).reduce(
+                                (s, x) =>
+                                    s + (x.forcedStyleAndLayoutDuration || 0),
+                                0,
+                            ),
+                        });
+                }).observe({ type: 'long-animation-frame', buffered: true });
+            } catch {}
+            const finger = {
+                x: null,
+                y: null,
+                spread: null,
+                angle: null,
+                down: false,
+                touches: 0,
+                maxTouches: 0,
+                path: [],
+            };
+            const read = (el) => {
+                if (!el || !el.isConnected) return null;
+                const cs = getComputedStyle(el);
+                const m = /matrix(3d)?\(([^)]+)\)/.exec(cs.transform);
+                let tx = 0,
+                    ty = 0,
+                    scale = 1,
+                    rot = 0;
+                if (m) {
+                    const v = m[2].split(',').map(Number);
+                    if (m[1]) {
+                        tx = v[12];
+                        ty = v[13];
+                    } else {
+                        tx = v[4];
+                        ty = v[5];
+                    }
+                    scale = Math.hypot(v[0], v[1]);
+                    // the rotation, degrees clockwise (the rotate wrapper)
+                    rot = (Math.atan2(v[1], v[0]) * 180) / Math.PI;
+                }
+                return { tx, ty, scale, rot, op: parseFloat(cs.opacity) };
+            };
+            let w = null;
+            let lastItem = [null, null]; // the current slide's tx over the last two idle frames (catch detection)
+            const tick = (t) => {
+                if (w) {
+                    w.els = w.els.map((el, i) =>
+                        el && el.isConnected
+                            ? el
+                            : document.querySelector(SELECTORS[i]),
+                    );
+                    w.samples.push({
+                        t,
+                        els: w.els.map(read),
+                        f: {
+                            x: finger.x,
+                            y: finger.y,
+                            spread: finger.spread,
+                            angle: finger.angle,
+                            down: finger.down,
+                        },
+                    });
+                    const last = w.samples[w.samples.length - 1];
+                    const sig = JSON.stringify(last.els);
+                    if (sig !== w.lastSig) {
+                        w.lastSig = sig;
+                        w.lastChange = t;
+                    }
+                    const open = !!document.querySelector(
+                        '.lg-container.lg-show',
+                    );
+                    if (open && !w.wasOpen) w.opened = true;
+                    if (!open && w.wasOpen) w.closed = true;
+                    w.wasOpen = open;
+                    if (
+                        (!finger.down &&
+                            w.upAt != null &&
+                            t - Math.max(w.upAt, w.lastChange) > REST_MS) ||
+                        t - w.start > MAX_MS
+                    )
+                        finish();
+                } else {
+                    const cur = document.querySelector('.lg-item.lg-current');
+                    const r = cur ? read(cur) : null;
+                    lastItem = [lastItem[1], r ? r.tx : null];
+                }
+                requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+
+            const begin = (target) => {
+                if (w) return;
+                const outer = document.querySelector('.lg-outer');
+                const moving =
+                    lastItem[0] != null &&
+                    lastItem[1] != null &&
+                    Math.abs(lastItem[0] - lastItem[1]) > 0.5;
+                w = {
+                    start: performance.now(),
+                    samples: [],
+                    els: SELECTORS.map((s) => document.querySelector(s)),
+                    downAt: null,
+                    upAt: null,
+                    lastSig: null,
+                    lastChange: performance.now(),
+                    wasOpen: !!document.querySelector('.lg-container.lg-show'),
+                    opened: false,
+                    closed: false,
+                    zoomed: !!outer?.classList.contains('lg-zoomed'),
+                    target: target?.closest?.('[class]')?.className || null,
+                    caught: moving,
+                    button:
+                        target
+                            ?.closest?.(
+                                '.lg-next, .lg-prev, .lg-zoom-in, .lg-zoom-out, [id^="lg-actual-size-"], .lg-close, .lg-toggle-thumb, .lg-thumb-item, .grid a',
+                            )
+                            ?.className?.split(' ')
+                            .find((c) => c.startsWith('lg-') || c === 'grid') ||
+                        null,
+                };
+                finger.maxTouches = 0;
+                finger.path = [];
+            };
+            const classify = (w) => {
+                const b = w.button;
+                if (b && b !== 'grid' && b !== 'lg-thumb-item')
+                    return b
+                        .replace('lg-', 'button ')
+                        .replace('button next', 'press next')
+                        .replace('button prev', 'press prev');
+                if (w.opened) return 'open';
+                const path = finger.path;
+                const dist =
+                    path.length > 1
+                        ? Math.hypot(
+                              path[path.length - 1].x - path[0].x,
+                              path[path.length - 1].y - path[0].y,
+                          )
+                        : 0;
+                const dur =
+                    path.length > 1 ? path[path.length - 1].t - path[0].t : 0;
+                if (finger.maxTouches >= 2) {
+                    // the finger line's turn, unwrapped: past 22° the
+                    // gesture is a twist (the rotate plugin's lock is 20°)
+                    const angles = path
+                        .filter((p) => p.angle != null)
+                        .map((p) => p.angle);
+                    let turn = 0;
+                    for (let i = 1; i < angles.length; i++) {
+                        let d = angles[i] - angles[i - 1];
+                        while (d > 180) d -= 360;
+                        while (d < -180) d += 360;
+                        turn += d;
+                    }
+                    if (Math.abs(turn) > 22) return 'twist';
+                    const s0 = path.find((p) => p.spread)?.spread,
+                        s1 = [...path].reverse().find((p) => p.spread)?.spread;
+                    return s0 && s1 && s1 < s0 ? 'pinch in' : 'pinch out';
+                }
+                if (w.closed) return dist > 20 ? 'swipe close' : 'close';
+                if (dist < 10)
+                    return b === 'lg-thumb-item' ? 'thumb tap' : 'tap';
+                const fast = dur > 0 && dist / dur > 1.0; // px/ms
+                if (w.zoomed) return fast ? 'pan fling' : 'pan';
+                if (w.caught) return 'catch';
+                const dx = Math.abs(path[path.length - 1].x - path[0].x),
+                    dy = Math.abs(path[path.length - 1].y - path[0].y);
+                if (dy > dx) return 'vertical drag';
+                return fast ? 'flick' : 'swipe';
+            };
+            // did the tracked content change over the last three frames?
+            const stillMoving = (win) => {
+                const n = win.samples.length;
+                if (n < 3) return false;
+                const a = win.samples[n - 1].els,
+                    b = win.samples[n - 3].els;
+                return a.some(
+                    (el, i) =>
+                        el &&
+                        b[i] &&
+                        (Math.abs(el.tx - b[i].tx) > 0.5 ||
+                            Math.abs(el.ty - b[i].ty) > 0.5 ||
+                            Math.abs(el.scale - b[i].scale) > 0.002 ||
+                            Math.abs(el.rot - b[i].rot) > 0.1),
+                );
+            };
+            const finish = () => {
+                const done = w;
+                w = null;
+                if (!done || done.samples.length < 3) return;
+                const stop = performance.now();
+                const inside = loafs.filter(
+                    (e) => e.start + e.duration > done.start && e.start < stop,
+                );
+                const win = {
+                    name: classify(done),
+                    samples: done.samples,
+                    selectors: SELECTORS,
+                    downAt: done.downAt,
+                    upAt: done.upAt,
+                    loaf: inside.length,
+                    target: done.target,
+                    zoomed: done.zoomed,
+                    opened: done.opened,
+                    closed: done.closed,
+                    layoutMs: inside.reduce((s, e) => s + e.layout, 0),
+                    value: 'auto',
+                };
+                let result;
+                try {
+                    result = score(win);
+                } catch (e) {
+                    result = { name: win.name, error: String(e) };
+                }
+                const message = {
+                    type: 'feel',
+                    build,
+                    label: config.labels?.[build] || build,
+                    result,
+                    at: Date.now(),
+                    raw: win,
+                };
+                window.parent?.postMessage(message, '*');
+                if (!embedded)
+                    status.textContent = `${
+                        config.labels?.[build] || build
+                    } · ${result.name} · release ${
+                        result.releaseDelay ?? '-'
+                    } ms · settle ${result.settleAfterUp ?? '-'} ms · dropped ${
+                        result.dropped
+                    }`;
+            };
+            const onTouch = (e) => {
+                const t = e.touches;
+                if (e.type === 'touchstart') {
+                    // a finger landing while the content still settles is a catch
+                    if (w && !finger.down) {
+                        const moving = stillMoving(w);
+                        finish();
+                        begin(e.target);
+                        if (w && moving) w.caught = true;
+                    } else begin(e.target);
+                    if (w && w.downAt == null) w.downAt = performance.now();
+                    finger.down = true;
+                }
+                finger.touches = t.length;
+                finger.maxTouches = Math.max(finger.maxTouches, t.length);
+                if (t.length) {
+                    finger.x = t[0].clientX;
+                    finger.y = t[0].clientY;
+                    finger.spread =
+                        t.length > 1
+                            ? Math.hypot(
+                                  t[1].clientX - t[0].clientX,
+                                  t[1].clientY - t[0].clientY,
+                              )
+                            : null;
+                    finger.angle =
+                        t.length > 1
+                            ? (Math.atan2(
+                                  t[1].clientY - t[0].clientY,
+                                  t[1].clientX - t[0].clientX,
+                              ) *
+                                  180) /
+                              Math.PI
+                            : null;
+                    finger.path.push({
+                        x: finger.x,
+                        y: finger.y,
+                        spread: finger.spread,
+                        angle: finger.angle,
+                        t: performance.now(),
+                    });
+                }
+                if (
+                    (e.type === 'touchend' || e.type === 'touchcancel') &&
+                    t.length === 0
+                ) {
+                    finger.down = false;
+                    if (w) w.upAt = performance.now();
+                }
+            };
+            for (const type of [
+                'touchstart',
+                'touchmove',
+                'touchend',
+                'touchcancel',
+            ])
+                window.addEventListener(type, onTouch, {
+                    capture: true,
+                    passive: true,
+                });
+            // mouse fallback for a desktop check: a click is a window with no finger
+            window.addEventListener(
+                'pointerdown',
+                (e) => {
+                    if (e.pointerType !== 'touch') begin(e.target);
+                },
+                { capture: true },
+            );
+            window.addEventListener(
+                'pointerup',
+                (e) => {
+                    if (e.pointerType !== 'touch' && w && w.upAt == null)
+                        w.upAt = performance.now();
+                },
+                { capture: true },
+            );
+            window.addEventListener(
+                'keydown',
+                (e) => {
+                    if (
+                        !w &&
+                        ['ArrowLeft', 'ArrowRight', 'Escape'].includes(e.key)
+                    ) {
+                        begin(null);
+                        w.button = `key ${e.key
+                            .replace('Arrow', '')
+                            .toLowerCase()}`;
+                        w.upAt = performance.now();
+                    }
+                },
+                { capture: true },
+            );
+            window.addEventListener('message', (e) => {
+                if (e.data?.type === 'reset') {
+                    lg.closeGallery?.();
+                }
+            });
+        </script>
+    </body>
+</html>

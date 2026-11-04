@@ -238,7 +238,7 @@ describe('accessibility (vanilla core)', () => {
             expect(caption).toHaveAttribute('aria-live', 'polite');
         });
 
-        it('collapses every animation under prefers-reduced-motion', () => {
+        it('switches to the calm profile under prefers-reduced-motion', () => {
             const originalMatchMedia = window.matchMedia;
             window.matchMedia = ((mediaQuery: string) => ({
                 matches: mediaQuery.includes('prefers-reduced-motion'),
@@ -254,17 +254,120 @@ describe('accessibility (vanilla core)', () => {
                 buildGalleryDom();
                 instance = lightGallery(
                     document.getElementById('lightGallery') as HTMLElement,
+                    { mode: 'lg-slide-skew', speed: 600 },
                 );
-                expect(instance.settings.speed).toBe(0);
-                expect(instance.settings.backdropDuration).toBe(0);
-                expect(instance.settings.startAnimationDuration).toBe(0);
+                expect(instance.settings.motion).toBe('reduced');
+                expect(instance.settings.mode).toBe('lg-fade');
+                expect(instance.settings.speed).toBe(150);
+                expect(instance.settings.backdropDuration).toBe(200);
+                expect(instance.settings.startAnimationDuration).toBe(200);
                 expect(instance.settings.zoomFromOrigin).toBe(false);
                 expect(instance.settings.slideEndAnimation).toBe(false);
                 const backdrop = query('.lg-backdrop')!;
-                expect(backdrop.style.transitionDuration).toBe('0ms');
+                expect(backdrop.style.transitionDuration).toBe('200ms');
+                const outer = query('.lg-outer')!;
+                expect(outer).toHaveClass('lg-motion-reduced');
+                expect(outer).toHaveClass('lg-fade');
+                expect(outer).not.toHaveClass('lg-slide-skew');
             } finally {
                 window.matchMedia = originalMatchMedia;
             }
+        });
+
+        it('follows a change of the preference while the gallery lives', () => {
+            const originalMatchMedia = window.matchMedia;
+            let matches = false;
+            const listeners: Array<() => void> = [];
+            window.matchMedia = ((mediaQuery: string) => ({
+                get matches() {
+                    return mediaQuery.includes('prefers-reduced-motion')
+                        ? matches
+                        : false;
+                },
+                media: mediaQuery,
+                addEventListener: (_: string, fn: () => void) => {
+                    listeners.push(fn);
+                },
+                removeEventListener: (_: string, fn: () => void) => {
+                    listeners.splice(listeners.indexOf(fn), 1);
+                },
+                addListener: () => undefined,
+                removeListener: () => undefined,
+                onchange: null,
+                dispatchEvent: () => false,
+            })) as unknown as typeof window.matchMedia;
+            try {
+                buildGalleryDom();
+                instance = lightGallery(
+                    document.getElementById('lightGallery') as HTMLElement,
+                    { speed: 600 },
+                );
+                const outer = query('.lg-outer')!;
+                expect(instance.settings.motion).toBe('full');
+                expect(listeners).toHaveLength(1);
+
+                matches = true;
+                listeners.forEach((fn) => fn());
+                expect(instance.settings.motion).toBe('reduced');
+                expect(instance.settings.speed).toBe(150);
+                expect(outer).toHaveClass('lg-motion-reduced');
+                expect(outer).toHaveClass('lg-fade');
+                expect(query('.lg-inner')!.style.transitionDuration).toBe(
+                    '150ms',
+                );
+
+                matches = false;
+                listeners.forEach((fn) => fn());
+                expect(instance.settings.motion).toBe('full');
+                expect(instance.settings.speed).toBe(600);
+                expect(instance.settings.mode).toBe('lg-slide');
+                expect(outer).not.toHaveClass('lg-motion-reduced');
+                expect(outer).toHaveClass('lg-slide');
+                expect(query('.lg-inner')!.style.transitionDuration).toBe(
+                    '600ms',
+                );
+
+                instance.destroy();
+                instance = undefined as unknown as typeof instance;
+                expect(listeners).toHaveLength(0);
+            } finally {
+                window.matchMedia = originalMatchMedia;
+            }
+        });
+
+        it('motion: full ignores the preference, motion: reduced forces it', () => {
+            const originalMatchMedia = window.matchMedia;
+            window.matchMedia = ((mediaQuery: string) => ({
+                matches: mediaQuery.includes('prefers-reduced-motion'),
+                media: mediaQuery,
+                addEventListener: () => undefined,
+                removeEventListener: () => undefined,
+                addListener: () => undefined,
+                removeListener: () => undefined,
+                onchange: null,
+                dispatchEvent: () => false,
+            })) as typeof window.matchMedia;
+            try {
+                buildGalleryDom();
+                instance = lightGallery(
+                    document.getElementById('lightGallery') as HTMLElement,
+                    { motion: 'full', speed: 600 },
+                );
+                expect(instance.settings.speed).toBe(600);
+                expect(query('.lg-outer')!).not.toHaveClass(
+                    'lg-motion-reduced',
+                );
+            } finally {
+                window.matchMedia = originalMatchMedia;
+            }
+            instance.destroy();
+            buildGalleryDom();
+            instance = lightGallery(
+                document.getElementById('lightGallery') as HTMLElement,
+                { motion: 'reduced', speed: 600 },
+            );
+            expect(instance.settings.speed).toBe(150);
+            expect(query('.lg-outer')!).toHaveClass('lg-motion-reduced');
         });
     });
 

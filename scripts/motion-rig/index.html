@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>lightGallery motion rig</title>
+        <!-- The built vanilla package, served from dist/ by the motion check. -->
+        <link rel="stylesheet" href="/dist/css/lightgallery.css" />
+        <link rel="stylesheet" href="/dist/css/lg-zoom.css" />
+        <link rel="stylesheet" href="/dist/css/lg-thumbnail.css" />
+        <style>
+            body { font-family: system-ui, sans-serif; margin: 16px; }
+            .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+            .grid img { width: 100%; height: auto; display: block; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>lightGallery motion rig</h1>
+            <div class="grid" id="gallery">
+                <a href="/photos/1.png" data-lg-size="1600-1067" data-sub-html="Photo 1"><img src="/photos/1-thumb.png" alt="Photo 1" /></a>
+                <a href="/photos/2.png" data-lg-size="1600-1067" data-sub-html="Photo 2"><img src="/photos/2-thumb.png" alt="Photo 2" /></a>
+                <a href="/photos/3.png" data-lg-size="1600-1067" data-sub-html="Photo 3"><img src="/photos/3-thumb.png" alt="Photo 3" /></a>
+                <a href="/photos/4.png" data-lg-size="1600-1067" data-sub-html="Photo 4"><img src="/photos/4-thumb.png" alt="Photo 4" /></a>
+            </div>
+        </main>
+        <script src="/dist/lightgallery.umd.js"></script>
+        <script src="/dist/plugins/zoom/lg-zoom.umd.js"></script>
+        <script src="/dist/plugins/thumbnail/lg-thumbnail.umd.js"></script>
+        <script>
+            lightGallery(document.getElementById('gallery'), {
+                plugins: [lgZoom, lgThumbnail],
+                animateThumb: true,
+                loop: false,
+            });
+        </script>
+    </body>
+</html>

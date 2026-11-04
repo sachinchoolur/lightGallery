@@ -1,5 +1,5 @@
 /*!
- * lightgallery | 3.0.0 | October 8th 2026
+ * lightgallery | 3.0.0 | November 4th 2026
  * http://www.lightgalleryjs.com/
  * Copyright (c) 2020 Sachin Neravath;
  * @license GPLv3

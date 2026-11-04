@@ -32,11 +32,25 @@
         z-index: 1;
     }
 
+    // The facade's swap is one crossfade on the snap spring: the poster
+    // fades out as the player fades in, the play button grows and goes
+    // with it (see below). The player is added only once it has loaded,
+    // so nothing dark shows between the two.
     .lg-has-video {
         .lg-video-object {
             opacity: 0;
             will-change: opacity;
-            @include transition(opacity 0.3s ease-in);
+            @include transition(
+                opacity var(--lg-chrome-duration, 237ms)
+                    var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
+            );
+        }
+        .lg-video-poster {
+            will-change: opacity;
+            @include transition(
+                opacity var(--lg-chrome-duration, 237ms)
+                    var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
+            );
         }
 
         &.lg-video-loaded {
@@ -86,8 +100,10 @@
     transform: translate(-50%, -50%) scale(1);
     will-change: opacity, transform;
     @include transitionCustom(
-        transform 0.25s cubic-bezier(0.17, 0.88, 0.32, 1.28),
-        opacity 0.1s
+        transform var(--lg-chrome-duration, 237ms)
+            var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)),
+        opacity var(--lg-chrome-duration, 237ms)
+            var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
     );
     &:hover {
         .lg-video-play-icon-bg,
@@ -140,9 +156,13 @@
             lg-play-stroke 1.5s ease-in-out 0.25s infinite;
     }
 }
+// The play button grows into the player as it fades.
 .lg-video-loaded {
     .lg-video-play-button {
         opacity: 0;
-        transform: translate(-50%, -50%) scale(0.7);
+        transform: translate(-50%, -50%) scale(1.15);
     }
+}
+.lg-motion-reduced .lg-video-loaded .lg-video-play-button {
+    transform: translate(-50%, -50%);
 }

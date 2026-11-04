@@ -16,227 +16,57 @@
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
-.lg-css3.lg-lollipop-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-lollipop-rev .lg-item.lg-prev-slide {
-  transform: translate3d(0, 0, 0) scale(0.5);
-}
-.lg-css3.lg-lollipop-rev .lg-item.lg-next-slide {
-  transform: translate3d(100%, 0, 0);
-}
-.lg-css3.lg-lollipop-rev .lg-item.lg-current {
-  transform: translate3d(0, 0, 0);
-  opacity: 1;
-}
-.lg-css3.lg-lollipop-rev .lg-item.lg-prev-slide, .lg-css3.lg-lollipop-rev .lg-item.lg-next-slide, .lg-css3.lg-lollipop-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-ver-cross .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-ver-cross .lg-item.lg-prev-slide {
-  transform: skew(0deg, 20deg) translate3d(0, -100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver-cross .lg-item.lg-next-slide {
-  transform: skew(0deg, 20deg) translate3d(0, 100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver-cross .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-ver-cross .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-ver-cross .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-ver-cross .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-lollipop .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-lollipop .lg-item.lg-prev-slide {
-  transform: translate3d(-100%, 0, 0);
-}
-.lg-css3.lg-lollipop .lg-item.lg-next-slide {
-  transform: translate3d(0, 0, 0) scale(0.5);
-}
-.lg-css3.lg-lollipop .lg-item.lg-current {
-  transform: translate3d(0, 0, 0);
-  opacity: 1;
-}
-.lg-css3.lg-lollipop .lg-item.lg-prev-slide, .lg-css3.lg-lollipop .lg-item.lg-next-slide, .lg-css3.lg-lollipop .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-ver-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-ver-rev .lg-item.lg-prev-slide {
-  transform: skew(-60deg, 0deg) translate3d(0, -100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver-rev .lg-item.lg-next-slide {
-  transform: skew(-60deg, 0deg) translate3d(0, 100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver-rev .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-ver-rev .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-ver-rev .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-ver-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-rotate-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-rotate-rev .lg-item.lg-prev-slide {
-  transform: rotate(360deg);
-}
-.lg-css3.lg-rotate-rev .lg-item.lg-next-slide {
-  transform: rotate(-360deg);
-}
-.lg-css3.lg-rotate-rev .lg-item.lg-current {
-  transform: rotate(0deg);
-  opacity: 1;
-}
-.lg-css3.lg-rotate-rev .lg-item.lg-prev-slide, .lg-css3.lg-rotate-rev .lg-item.lg-next-slide, .lg-css3.lg-rotate-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-ver .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-ver .lg-item.lg-prev-slide {
-  transform: skew(60deg, 0deg) translate3d(0, -100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver .lg-item.lg-next-slide {
-  transform: skew(60deg, 0deg) translate3d(0, 100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-ver .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-ver .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-ver .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-rotate .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-rotate .lg-item.lg-prev-slide {
-  transform: rotate(-360deg);
-}
-.lg-css3.lg-rotate .lg-item.lg-next-slide {
-  transform: rotate(360deg);
-}
-.lg-css3.lg-rotate .lg-item.lg-current {
-  transform: rotate(0deg);
-  opacity: 1;
-}
-.lg-css3.lg-rotate .lg-item.lg-prev-slide, .lg-css3.lg-rotate .lg-item.lg-next-slide, .lg-css3.lg-rotate .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew .lg-item.lg-prev-slide {
-  transform: skew(20deg, 0deg) translate3d(-100%, 0%, 0px);
-}
-.lg-css3.lg-slide-skew .lg-item.lg-next-slide {
-  transform: skew(20deg, 0deg) translate3d(100%, 0%, 0px);
-}
-.lg-css3.lg-slide-skew .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew .lg-item.lg-next-slide, .lg-css3.lg-slide-skew .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-scale-up .lg-item {
+.lg-css3.lg-zoom-in-big .lg-item {
   --lg-opacity-speed: var(--lg-speed, 400ms);
   opacity: 0;
 }
-.lg-css3.lg-scale-up .lg-item.lg-prev-slide {
-  transform: scale3d(0.8, 0.8, 0.8) translate3d(0%, 10%, 0);
+.lg-css3.lg-zoom-in-big .lg-item.lg-prev-slide {
+  transform: scale3d(2, 2, 2);
 }
-.lg-css3.lg-scale-up .lg-item.lg-next-slide {
-  transform: scale3d(0.8, 0.8, 0.8) translate3d(0%, 10%, 0);
+.lg-css3.lg-zoom-in-big .lg-item.lg-next-slide {
+  transform: scale3d(2, 2, 2);
 }
-.lg-css3.lg-scale-up .lg-item.lg-current {
-  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+.lg-css3.lg-zoom-in-big .lg-item.lg-current {
+  transform: scale3d(1, 1, 1);
   opacity: 1;
 }
-.lg-css3.lg-scale-up .lg-item.lg-prev-slide, .lg-css3.lg-scale-up .lg-item.lg-next-slide, .lg-css3.lg-scale-up .lg-item.lg-current {
+.lg-css3.lg-zoom-in-big .lg-item.lg-prev-slide, .lg-css3.lg-zoom-in-big .lg-item.lg-next-slide, .lg-css3.lg-zoom-in-big .lg-item.lg-current {
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
-.lg-css3.lg-slide-vertical-growth .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-vertical-growth .lg-item.lg-prev-slide {
-  transform: scale3d(0.5, 0.5, 0.5) translate3d(0, -150%, 0);
-}
-.lg-css3.lg-slide-vertical-growth .lg-item.lg-next-slide {
-  transform: scale3d(0.5, 0.5, 0.5) translate3d(0, 150%, 0);
-}
-.lg-css3.lg-slide-vertical-growth .lg-item.lg-current {
-  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
-  opacity: 1;
-}
-.lg-css3.lg-slide-vertical-growth .lg-item.lg-prev-slide, .lg-css3.lg-slide-vertical-growth .lg-item.lg-next-slide, .lg-css3.lg-slide-vertical-growth .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-circular-vertical .lg-item {
+.lg-css3.lg-zoom-out .lg-item {
   --lg-opacity-speed: var(--lg-speed, 400ms);
   opacity: 0;
 }
-.lg-css3.lg-slide-circular-vertical .lg-item.lg-prev-slide {
-  transform: scale3d(0, 0, 0) translate3d(0, -100%, 0);
+.lg-css3.lg-zoom-out .lg-item.lg-prev-slide {
+  transform: scale3d(0.7, 0.7, 0.7);
 }
-.lg-css3.lg-slide-circular-vertical .lg-item.lg-next-slide {
-  transform: scale3d(0, 0, 0) translate3d(0, 100%, 0);
+.lg-css3.lg-zoom-out .lg-item.lg-next-slide {
+  transform: scale3d(0.7, 0.7, 0.7);
 }
-.lg-css3.lg-slide-circular-vertical .lg-item.lg-current {
-  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+.lg-css3.lg-zoom-out .lg-item.lg-current {
+  transform: scale3d(1, 1, 1);
   opacity: 1;
 }
-.lg-css3.lg-slide-circular-vertical .lg-item.lg-prev-slide, .lg-css3.lg-slide-circular-vertical .lg-item.lg-next-slide, .lg-css3.lg-slide-circular-vertical .lg-item.lg-current {
+.lg-css3.lg-zoom-out .lg-item.lg-prev-slide, .lg-css3.lg-zoom-out .lg-item.lg-next-slide, .lg-css3.lg-zoom-out .lg-item.lg-current {
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
-.lg-css3.lg-slide-vertical .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-vertical .lg-item.lg-prev-slide {
-  transform: translate3d(0, -100%, 0);
-}
-.lg-css3.lg-slide-vertical .lg-item.lg-next-slide {
-  transform: translate3d(0, 100%, 0);
-}
-.lg-css3.lg-slide-vertical .lg-item.lg-current {
-  transform: translate3d(0, 0, 0);
-  opacity: 1;
-}
-.lg-css3.lg-slide-vertical .lg-item.lg-prev-slide, .lg-css3.lg-slide-vertical .lg-item.lg-next-slide, .lg-css3.lg-slide-vertical .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-circular .lg-item {
+.lg-css3.lg-zoom-out-big .lg-item {
   --lg-opacity-speed: var(--lg-speed, 400ms);
   opacity: 0;
 }
-.lg-css3.lg-slide-circular .lg-item.lg-prev-slide {
-  transform: scale3d(0, 0, 0) translate3d(-100%, 0, 0);
+.lg-css3.lg-zoom-out-big .lg-item.lg-prev-slide {
+  transform: scale3d(0, 0, 0);
 }
-.lg-css3.lg-slide-circular .lg-item.lg-next-slide {
-  transform: scale3d(0, 0, 0) translate3d(100%, 0, 0);
+.lg-css3.lg-zoom-out-big .lg-item.lg-next-slide {
+  transform: scale3d(0, 0, 0);
 }
-.lg-css3.lg-slide-circular .lg-item.lg-current {
-  transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+.lg-css3.lg-zoom-out-big .lg-item.lg-current {
+  transform: scale3d(1, 1, 1);
   opacity: 1;
 }
-.lg-css3.lg-slide-circular .lg-item.lg-prev-slide, .lg-css3.lg-slide-circular .lg-item.lg-next-slide, .lg-css3.lg-slide-circular .lg-item.lg-current {
+.lg-css3.lg-zoom-out-big .lg-item.lg-prev-slide, .lg-css3.lg-zoom-out-big .lg-item.lg-next-slide, .lg-css3.lg-zoom-out-big .lg-item.lg-current {
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
@@ -258,247 +88,155 @@
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
-.lg-css3.lg-slide-skew-cross-rev .lg-item {
+.lg-css3.lg-scale-up .lg-item {
+  --lg-opacity-speed: var(--lg-speed, 400ms);
   opacity: 0;
 }
-.lg-css3.lg-slide-skew-cross-rev .lg-item.lg-prev-slide {
-  transform: skew(0deg, -60deg) translate3d(-100%, 0%, 0px);
+.lg-css3.lg-scale-up .lg-item.lg-prev-slide {
+  transform: scale3d(0.8, 0.8, 0.8) translate3d(0%, 10%, 0);
 }
-.lg-css3.lg-slide-skew-cross-rev .lg-item.lg-next-slide {
-  transform: skew(0deg, -60deg) translate3d(100%, 0%, 0px);
+.lg-css3.lg-scale-up .lg-item.lg-next-slide {
+  transform: scale3d(0.8, 0.8, 0.8) translate3d(0%, 10%, 0);
 }
-.lg-css3.lg-slide-skew-cross-rev .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-cross-rev .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-cross-rev .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-cross-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-tube .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-tube .lg-item.lg-prev-slide {
-  transform: scale3d(1, 0, 1) translate3d(-100%, 0, 0);
-}
-.lg-css3.lg-tube .lg-item.lg-next-slide {
-  transform: scale3d(1, 0, 1) translate3d(100%, 0, 0);
-}
-.lg-css3.lg-tube .lg-item.lg-current {
+.lg-css3.lg-scale-up .lg-item.lg-current {
   transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   opacity: 1;
 }
-.lg-css3.lg-tube .lg-item.lg-prev-slide, .lg-css3.lg-tube .lg-item.lg-next-slide, .lg-css3.lg-tube .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
+.lg-css3.lg-scale-up .lg-item.lg-prev-slide, .lg-css3.lg-scale-up .lg-item.lg-next-slide, .lg-css3.lg-scale-up .lg-item.lg-current {
+  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
-.lg-css3.lg-slide-skew-cross .lg-item {
+.lg-css3.lg-slide-skew .lg-item {
   opacity: 0;
 }
-.lg-css3.lg-slide-skew-cross .lg-item.lg-prev-slide {
-  transform: skew(0deg, 60deg) translate3d(-100%, 0%, 0px);
+.lg-css3.lg-slide-skew .lg-item.lg-prev-slide {
+  transform: skew(20deg, 0deg) translate3d(-100%, 0%, 0px);
 }
-.lg-css3.lg-slide-skew-cross .lg-item.lg-next-slide {
-  transform: skew(0deg, 60deg) translate3d(100%, 0%, 0px);
+.lg-css3.lg-slide-skew .lg-item.lg-next-slide {
+  transform: skew(20deg, 0deg) translate3d(100%, 0%, 0px);
 }
-.lg-css3.lg-slide-skew-cross .lg-item.lg-current {
+.lg-css3.lg-slide-skew .lg-item.lg-current {
   transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
   opacity: 1;
 }
-.lg-css3.lg-slide-skew-cross .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-cross .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-cross .lg-item.lg-current {
+.lg-css3.lg-slide-skew .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew .lg-item.lg-next-slide, .lg-css3.lg-slide-skew .lg-item.lg-current {
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
 }
 
-.lg-css3.lg-zoom-in-big .lg-item {
+.lg-css3.lg-parallax .lg-item {
+  overflow: hidden;
+}
+.lg-css3.lg-parallax .lg-item.lg-prev-slide {
+  transform: translate3d(-100%, 0%, 0px);
+}
+.lg-css3.lg-parallax .lg-item.lg-prev-slide .lg-img-wrap {
+  transform: translate3d(50%, 0%, 0px);
+}
+.lg-css3.lg-parallax .lg-item.lg-next-slide {
+  transform: translate3d(100%, 0%, 0px);
+}
+.lg-css3.lg-parallax .lg-item.lg-next-slide .lg-img-wrap {
+  transform: translate3d(-50%, 0%, 0px);
+}
+.lg-css3.lg-parallax .lg-item.lg-current {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-css3.lg-parallax .lg-item.lg-current .lg-img-wrap {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-css3.lg-parallax .lg-item.lg-prev-slide, .lg-css3.lg-parallax .lg-item.lg-next-slide, .lg-css3.lg-parallax .lg-item.lg-current {
+  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
+}
+
+@property --lg-shade {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.lg-css3.lg-stack .lg-item {
   --lg-opacity-speed: var(--lg-speed, 400ms);
-  opacity: 0;
+  background-color: var(--lg-stack-card, #000);
 }
-.lg-css3.lg-zoom-in-big .lg-item.lg-prev-slide {
-  transform: scale3d(2, 2, 2);
+.lg-css3.lg-stack .lg-item.lg-start-progress, .lg-css3.lg-stack .lg-item.lg-start-end-progress {
+  background-color: transparent;
 }
-.lg-css3.lg-zoom-in-big .lg-item.lg-next-slide {
-  transform: scale3d(2, 2, 2);
+.lg-css3.lg-stack .lg-item:not(.lg-loading)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -70px;
+  width: 70px;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0));
+  opacity: var(--lg-shade, 0);
+  pointer-events: none;
 }
-.lg-css3.lg-zoom-in-big .lg-item.lg-current {
-  transform: scale3d(1, 1, 1);
+.lg-css3.lg-stack .lg-item.lg-prev-slide {
+  transform: scale3d(0.94, 0.94, 1) translate3d(-22%, 0%, 0px);
+  opacity: 0.5;
+  z-index: 1059;
+}
+.lg-css3.lg-stack .lg-item.lg-next-slide {
+  transform: scale3d(1, 1, 1) translate3d(100%, 0%, 0px);
   opacity: 1;
+  z-index: 1061;
 }
-.lg-css3.lg-zoom-in-big .lg-item.lg-prev-slide, .lg-css3.lg-zoom-in-big .lg-item.lg-next-slide, .lg-css3.lg-zoom-in-big .lg-item.lg-current {
+.lg-css3.lg-stack .lg-item.lg-current {
+  transform: scale3d(1, 1, 1) translate3d(0%, 0%, 0px);
+  opacity: 1;
+  z-index: 1060;
+}
+.lg-css3.lg-stack .lg-item.lg-prev-slide, .lg-css3.lg-stack .lg-item.lg-next-slide, .lg-css3.lg-stack .lg-item.lg-current {
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
 }
 
-.lg-css3.lg-slide-skew-only-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-only-rev .lg-item.lg-prev-slide {
-  transform: skew(-10deg, 0deg);
-}
-.lg-css3.lg-slide-skew-only-rev .lg-item.lg-next-slide {
-  transform: skew(-10deg, 0deg);
-}
-.lg-css3.lg-slide-skew-only-rev .lg-item.lg-current {
-  transform: skew(0deg, 0deg);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-only-rev .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-only-rev .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-only-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-zoom-in-out .lg-item {
+.lg-css3.lg-wipe .lg-item {
+  overflow: hidden;
   --lg-opacity-speed: var(--lg-speed, 400ms);
-  opacity: 0;
+  background-color: var(--lg-stack-card, #000);
 }
-.lg-css3.lg-zoom-in-out .lg-item.lg-prev-slide {
-  transform: scale3d(2, 2, 2);
+.lg-css3.lg-wipe .lg-item.lg-start-progress, .lg-css3.lg-wipe .lg-item.lg-start-end-progress {
+  background-color: transparent;
 }
-.lg-css3.lg-zoom-in-out .lg-item.lg-next-slide {
-  transform: scale3d(0, 0, 0);
+.lg-css3.lg-wipe .lg-item:not(.lg-loading)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 14px 2px rgba(255, 255, 255, 0.35);
+  opacity: var(--lg-shade, 0);
+  pointer-events: none;
+  z-index: 1;
 }
-.lg-css3.lg-zoom-in-out .lg-item.lg-current {
-  transform: scale3d(1, 1, 1);
+.lg-css3.lg-wipe .lg-item.lg-prev-slide {
+  transform: translate3d(-15%, 0%, 0px);
+  opacity: 0.6;
+  z-index: 1059;
+}
+.lg-css3.lg-wipe .lg-item.lg-prev-slide .lg-img-wrap {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-css3.lg-wipe .lg-item.lg-next-slide {
+  transform: translate3d(100%, 0%, 0px);
   opacity: 1;
+  z-index: 1061;
 }
-.lg-css3.lg-zoom-in-out .lg-item.lg-prev-slide, .lg-css3.lg-zoom-in-out .lg-item.lg-next-slide, .lg-css3.lg-zoom-in-out .lg-item.lg-current {
+.lg-css3.lg-wipe .lg-item.lg-next-slide .lg-img-wrap {
+  transform: translate3d(-100%, 0%, 0px);
+}
+.lg-css3.lg-wipe .lg-item.lg-current {
+  transform: translate3d(0%, 0%, 0px);
+  opacity: 1;
+  z-index: 1060;
+}
+.lg-css3.lg-wipe .lg-item.lg-current .lg-img-wrap {
+  transform: translate3d(0%, 0%, 0px);
+}
+.lg-css3.lg-wipe .lg-item.lg-prev-slide, .lg-css3.lg-wipe .lg-item.lg-next-slide, .lg-css3.lg-wipe .lg-item.lg-current {
   transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-only-y-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-only-y-rev .lg-item.lg-prev-slide {
-  transform: skew(0deg, -10deg);
-}
-.lg-css3.lg-slide-skew-only-y-rev .lg-item.lg-next-slide {
-  transform: skew(0deg, -10deg);
-}
-.lg-css3.lg-slide-skew-only-y-rev .lg-item.lg-current {
-  transform: skew(0deg, 0deg);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-only-y-rev .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-only-y-rev .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-only-y-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-only-y .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-only-y .lg-item.lg-prev-slide {
-  transform: skew(0deg, 10deg);
-}
-.lg-css3.lg-slide-skew-only-y .lg-item.lg-next-slide {
-  transform: skew(0deg, 10deg);
-}
-.lg-css3.lg-slide-skew-only-y .lg-item.lg-current {
-  transform: skew(0deg, 0deg);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-only-y .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-only-y .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-only-y .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-zoom-out-big .lg-item {
-  --lg-opacity-speed: var(--lg-speed, 400ms);
-  opacity: 0;
-}
-.lg-css3.lg-zoom-out-big .lg-item.lg-prev-slide {
-  transform: scale3d(0, 0, 0);
-}
-.lg-css3.lg-zoom-out-big .lg-item.lg-next-slide {
-  transform: scale3d(0, 0, 0);
-}
-.lg-css3.lg-zoom-out-big .lg-item.lg-current {
-  transform: scale3d(1, 1, 1);
-  opacity: 1;
-}
-.lg-css3.lg-zoom-out-big .lg-item.lg-prev-slide, .lg-css3.lg-zoom-out-big .lg-item.lg-next-slide, .lg-css3.lg-zoom-out-big .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-only .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-only .lg-item.lg-prev-slide {
-  transform: skew(10deg, 0deg);
-}
-.lg-css3.lg-slide-skew-only .lg-item.lg-next-slide {
-  transform: skew(10deg, 0deg);
-}
-.lg-css3.lg-slide-skew-only .lg-item.lg-current {
-  transform: skew(0deg, 0deg);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-only .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-only .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-only .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-zoom-out-in .lg-item {
-  --lg-opacity-speed: var(--lg-speed, 400ms);
-  opacity: 0;
-}
-.lg-css3.lg-zoom-out-in .lg-item.lg-prev-slide {
-  transform: scale3d(0, 0, 0);
-}
-.lg-css3.lg-zoom-out-in .lg-item.lg-next-slide {
-  transform: scale3d(2, 2, 2);
-}
-.lg-css3.lg-zoom-out-in .lg-item.lg-current {
-  transform: scale3d(1, 1, 1);
-  opacity: 1;
-}
-.lg-css3.lg-zoom-out-in .lg-item.lg-prev-slide, .lg-css3.lg-zoom-out-in .lg-item.lg-next-slide, .lg-css3.lg-zoom-out-in .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-rev .lg-item.lg-prev-slide {
-  transform: skew(-20deg, 0deg) translate3d(-100%, 0%, 0px);
-}
-.lg-css3.lg-slide-skew-rev .lg-item.lg-next-slide {
-  transform: skew(-20deg, 0deg) translate3d(100%, 0%, 0px);
-}
-.lg-css3.lg-slide-skew-rev .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-rev .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-rev .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
-}
-
-.lg-css3.lg-zoom-out .lg-item {
-  --lg-opacity-speed: var(--lg-speed, 400ms);
-  opacity: 0;
-}
-.lg-css3.lg-zoom-out .lg-item.lg-prev-slide {
-  transform: scale3d(0.7, 0.7, 0.7);
-}
-.lg-css3.lg-zoom-out .lg-item.lg-next-slide {
-  transform: scale3d(0.7, 0.7, 0.7);
-}
-.lg-css3.lg-zoom-out .lg-item.lg-current {
-  transform: scale3d(1, 1, 1);
-  opacity: 1;
-}
-.lg-css3.lg-zoom-out .lg-item.lg-prev-slide, .lg-css3.lg-zoom-out .lg-item.lg-next-slide, .lg-css3.lg-zoom-out .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 1s ease 0s;
-}
-
-.lg-css3.lg-slide-skew-ver-cross-rev .lg-item {
-  opacity: 0;
-}
-.lg-css3.lg-slide-skew-ver-cross-rev .lg-item.lg-prev-slide {
-  transform: skew(0deg, -20deg) translate3d(0, -100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver-cross-rev .lg-item.lg-next-slide {
-  transform: skew(0deg, -20deg) translate3d(0, 100%, 0px);
-}
-.lg-css3.lg-slide-skew-ver-cross-rev .lg-item.lg-current {
-  transform: skew(0deg, 0deg) translate3d(0%, 0%, 0px);
-  opacity: 1;
-}
-.lg-css3.lg-slide-skew-ver-cross-rev .lg-item.lg-prev-slide, .lg-css3.lg-slide-skew-ver-cross-rev .lg-item.lg-next-slide, .lg-css3.lg-slide-skew-ver-cross-rev .lg-item.lg-current {
-  transition: transform 1s cubic-bezier(0, 0, 0.25, 1) 0s, opacity 0.1s ease 0s;
 }
 
 /*# sourceMappingURL=lg-transitions.css.map */

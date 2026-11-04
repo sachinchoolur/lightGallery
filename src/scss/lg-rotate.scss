@@ -1,16 +1,14 @@
 @use 'lg-variables' as *;
-@use 'lg-mixins' as *;
 
 .lg-outer {
+    // The rotate plugin turns the wrapper on springs it writes per frame;
+    // no stylesheet transition, or the first frame would ease twice.
     .lg-img-rotate {
         position: absolute;
         left: 0;
         right: 0;
         top: 0;
         bottom: 0;
-        @include transitionCustom(
-            transform 0.4s cubic-bezier(0, 0, 0.25, 1) 0s
-        );
     }
     &[data-lg-slide-type='video'],
     &[data-lg-slide-type='iframe'] {

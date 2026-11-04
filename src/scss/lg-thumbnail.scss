@@ -61,6 +61,7 @@ $thumbnails-margin: 5px;
     }
 
     .lg-thumb {
+        position: relative;
         padding: 5px 0;
         height: 100%;
         margin-bottom: -$thumbnails-margin;
@@ -71,6 +72,65 @@ $thumbnails-margin: 5px;
         }
     }
 
+    // The active mark: one ring that glides between thumbs on the snap
+    // spring and stretches with its speed. Two caps and a scaled pair of
+    // rails draw it; the runtime writes each part's transform inline per
+    // frame (a stylesheet transform derived from a custom property was
+    // held on a stale frame by Safari on iOS). It enters with the
+    // strip's first thumbs.
+    .lg-thumb-ring {
+        position: absolute;
+        top: 5px;
+        left: 0;
+        width: 0;
+        pointer-events: none;
+        z-index: 1;
+        transition: opacity var(--lg-chrome-duration, 237ms)
+            var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
+            calc(var(--lg-chrome-in, 0ms) + 60ms);
+        @media (min-width: 768px) {
+            top: 10px;
+        }
+
+        i {
+            position: absolute;
+            top: 0;
+            left: 0;
+            display: block;
+            height: 100%;
+            box-sizing: border-box;
+            border: 2px solid $lg-thumb-ring-color;
+            will-change: transform;
+        }
+
+        .lg-thumb-ring-cap {
+            width: 6px;
+            border-right: 0;
+            border-radius: 2px 0 0 2px;
+            @media (min-width: 768px) {
+                border-radius: 4px 0 0 4px;
+            }
+            &:last-child {
+                border-right: 2px solid $lg-thumb-ring-color;
+                border-left: 0;
+                border-radius: 0 2px 2px 0;
+                @media (min-width: 768px) {
+                    border-radius: 0 4px 4px 0;
+                }
+            }
+        }
+
+        .lg-thumb-ring-rail {
+            width: 1px;
+            border-left: 0;
+            border-right: 0;
+            transform-origin: 0 0;
+        }
+    }
+    &:not(.lg-components-open) .lg-thumb-ring {
+        opacity: 0;
+    }
+
     // Virtualized-strip spacer: stands in for the unrendered thumbs so
     // the track keeps its full scroll geometry.
     .lg-thumb-spacer {
@@ -78,6 +138,27 @@ $thumbnails-margin: 5px;
         height: 1px;
     }
 
+    // The strip's first thumbs rise one after another behind the bar
+    // (`--lg-chrome-in` + 60 ms, then 12 ms each for the first eight).
+    &:not(.lg-components-open) .lg-thumb-item {
+        opacity: 0;
+        @include translate3d(0, 10px, 0);
+    }
+    .lg-thumb-item {
+        transition: transform var(--lg-chrome-duration, 237ms)
+                var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
+                calc(var(--lg-chrome-in, 0ms) + 60ms),
+            opacity var(--lg-chrome-duration, 237ms)
+                var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1))
+                calc(var(--lg-chrome-in, 0ms) + 60ms);
+        @for $n from 1 through 8 {
+            &:nth-child(#{$n}) {
+                transition-delay: calc(
+                    var(--lg-chrome-in, 0ms) + #{60 + ($n - 1) * 12}ms
+                );
+            }
+        }
+    }
     .lg-thumb-item {
         cursor: pointer;
         float: left;
@@ -85,16 +166,8 @@ $thumbnails-margin: 5px;
         height: 100%;
         border-radius: 2px;
         margin-bottom: $thumbnails-margin;
-        will-change: border-color;
         @media (min-width: 768px) {
             border-radius: 4px;
-            border: 2px solid #fff;
-            @include transition(border-color 0.25s ease);
-        }
-
-        &.active,
-        &:hover {
-            border-color: $lg-theme-highlight;
         }
 
         img {

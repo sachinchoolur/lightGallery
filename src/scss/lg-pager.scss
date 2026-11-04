@@ -3,6 +3,7 @@
 
 .lg-outer {
     .lg-pager-outer {
+        position: relative;
         text-align: center;
         z-index: $zindex-pager;
         height: 10px;
@@ -81,6 +82,41 @@
         &:hover,
         &:focus {
             box-shadow: 0 0 0 8px white inset;
+        }
+    }
+
+    // The active mark: a capsule over the dot row that stretches toward
+    // the neighbour as the navigation progresses and contracts on
+    // arrival. Two round caps and a scaled body draw it; the runtime
+    // writes each part's transform inline per frame, so nothing
+    // animates layout (a stylesheet transform derived from a custom
+    // property was held on a stale frame by Safari on iOS).
+    .lg-pager-worm {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 0;
+        height: 12px;
+        pointer-events: none;
+
+        i {
+            position: absolute;
+            top: 0;
+            left: 0;
+            display: block;
+            height: 12px;
+            background-color: #fff;
+            will-change: transform;
+        }
+
+        .lg-pager-worm-cap {
+            width: 12px;
+            border-radius: 50%;
+        }
+
+        .lg-pager-worm-body {
+            width: 1px;
+            transform-origin: 0 0;
         }
     }
 

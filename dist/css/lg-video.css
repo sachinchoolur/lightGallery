@@ -27,7 +27,11 @@
 .lg-outer .lg-has-video .lg-video-object {
   opacity: 0;
   will-change: opacity;
-  transition: opacity 0.3s ease-in;
+  transition: opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1));
+}
+.lg-outer .lg-has-video .lg-video-poster {
+  will-change: opacity;
+  transition: opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 .lg-outer .lg-has-video.lg-video-loaded .lg-video-poster,
 .lg-outer .lg-has-video.lg-video-loaded .lg-video-play-button {
@@ -66,7 +70,7 @@
   cursor: pointer;
   transform: translate(-50%, -50%) scale(1);
   will-change: opacity, transform;
-  transition: transform 0.25s cubic-bezier(0.17, 0.88, 0.32, 1.28), opacity 0.1s;
+  transition: transform var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)), opacity var(--lg-chrome-duration, 237ms) var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1));
 }
 .lg-video-play-button:hover .lg-video-play-icon-bg,
 .lg-video-play-button:hover .lg-video-play-icon {
@@ -118,7 +122,11 @@
 
 .lg-video-loaded .lg-video-play-button {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.7);
+  transform: translate(-50%, -50%) scale(1.15);
+}
+
+.lg-motion-reduced .lg-video-loaded .lg-video-play-button {
+  transform: translate(-50%, -50%);
 }
 
 /*# sourceMappingURL=lg-video.css.map */

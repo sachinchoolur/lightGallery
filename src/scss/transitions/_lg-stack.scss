@@ -1,0 +1,84 @@
+@use '../lg-variables' as *;
+@use '../lg-mixins' as *;
+
+// A pile of opaque cards in the backdrop colour. The next card slides over
+// the current one from the edge and casts a shade on it; the covered card
+// drifts a fifth of the way with it, shrinks and dims. Going back peels
+// the top card away. Z-order follows the prev/current/next classes, so a
+// looped wrap stacks like any other step.
+
+// The strength of an edge the gallery writes per frame (none at rest):
+// lg-stack's shade, lg-wipe's lit cut.
+@property --lg-shade {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+}
+
+.lg-css3 {
+    &.lg-stack {
+        .lg-item {
+            // The covered card dims with its travel, not on the short
+            // opacity swap. Declared on the item: --lg-speed is published
+            // on .lg-inner, so only its descendants can resolve it.
+            --lg-opacity-speed: var(--lg-speed, 400ms);
+
+            // An opaque card: the one beneath never shows through the one
+            // above, whatever the photos' shapes. The flight classes lift
+            // it, so an open or close flies the photo alone.
+            background-color: var(--lg-stack-card, #{$lg-theme-color});
+
+            &.lg-start-progress,
+            &.lg-start-end-progress {
+                background-color: transparent;
+            }
+
+            // The edge shade the top card casts on the card beneath. The
+            // spinner owns this pseudo-element while the card loads.
+            &:not(.lg-loading)::after {
+                content: '';
+                position: absolute;
+                top: 0;
+                bottom: 0;
+                left: -70px;
+                width: 70px;
+                background: linear-gradient(
+                    to left,
+                    rgba(0, 0, 0, 0.6),
+                    rgba(0, 0, 0, 0)
+                );
+                opacity: var(--lg-shade, 0);
+                pointer-events: none;
+            }
+
+            &.lg-prev-slide {
+                @include transform(
+                    scale3d(0.94, 0.94, 1) translate3d(-22%, 0%, 0px)
+                );
+                opacity: 0.5;
+                z-index: $zindex-item - 1;
+            }
+
+            &.lg-next-slide {
+                @include transform(scale3d(1, 1, 1) translate3d(100%, 0%, 0px));
+                opacity: 1;
+                z-index: $zindex-item + 1;
+            }
+
+            &.lg-current {
+                @include transform(scale3d(1, 1, 1) translate3d(0%, 0%, 0px));
+                opacity: 1;
+                z-index: $zindex-item;
+            }
+
+            &.lg-prev-slide,
+            &.lg-next-slide,
+            &.lg-current {
+                @include transitionCustom(
+                    transform 1s cubic-bezier(0, 0, 0.25, 1) 0s,
+                    opacity 1s ease 0s
+                );
+            }
+        }
+    }
+}

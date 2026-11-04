@@ -1,5 +1,5 @@
 /*!
- * lightgallery | 3.0.0 | October 8th 2026
+ * lightgallery | 3.0.0 | November 4th 2026
  * http://www.lightgalleryjs.com/
  * Copyright (c) 2020 Sachin Neravath;
  * @license GPLv3
@@ -40,7 +40,14 @@ function stepSpring(state, target, dtMs, {
 function isSpringSettled(state, target, restDelta = 0.3, restVelocity = 0.012) {
   return Math.abs(state.position - target) < restDelta && Math.abs(state.velocity) < restVelocity;
 }
-const SLIDE_EDGE_FRICTION = 0.35;
+const RUBBER_BAND_STIFFNESS = 0.55;
+function getRubberBand(overshoot, limit, stiffness = RUBBER_BAND_STIFFNESS) {
+  if (overshoot === 0 || limit <= 0) {
+    return 0;
+  }
+  const x = Math.abs(overshoot);
+  return Math.sign(overshoot) * (1 - 1 / (x * stiffness / limit + 1)) * limit;
+}
 const thumbnailDefaultIcons = {
   toggleThumbnails: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="currentColor"><path transform="translate(0, 960) scale(1, -1)" d="M682 84.667v172h172v-172h-172zM682 340.667v172h172v-172h-172zM426 596.667v172h172v-172h-172zM682 768.667h172v-172h-172v172zM426 340.667v172h172v-172h-172zM170 340.667v172h172v-172h-172zM170 84.667v172h172v-172h-172zM426 84.667v172h172v-172h-172zM170 596.667v172h172v-172h-172z"/></svg>'
 };
@@ -75,32 +82,34 @@ var __objRest = (source, exclude) => {
     }
   return target;
 };
-function getElasticThumbTranslate(raw, totalWidth, stripWidth, friction = SLIDE_EDGE_FRICTION) {
+function getElasticThumbTranslate(raw, totalWidth, stripWidth, friction) {
   const max = Math.max(0, totalWidth - stripWidth);
+  const limit = stripWidth > 0 ? stripWidth : totalWidth;
+  const band = (overshoot) => friction !== void 0 ? overshoot * friction : getRubberBand(overshoot, limit);
   if (raw < 0) {
-    return raw * friction;
+    return band(raw);
   }
   if (raw > max) {
-    return max + (raw - max) * friction;
+    return max + band(raw - max);
   }
   return raw;
 }
 function getThumbTotalWidth(count, thumbWidth, thumbMargin) {
   return count * (thumbWidth + thumbMargin);
 }
-function clampThumbTranslate(translate, totalWidth, stripWidth) {
+function clampThumbTranslate(translate2, totalWidth, stripWidth) {
   const max = Math.max(0, totalWidth - stripWidth);
-  return Math.min(Math.max(translate, 0), max);
+  return Math.min(Math.max(translate2, 0), max);
 }
 function getThumbWindow(options) {
-  const { translate, stripWidth, thumbWidth, thumbMargin, count } = options;
+  const { translate: translate2, stripWidth, thumbWidth, thumbMargin, count } = options;
   const unit = thumbWidth + thumbMargin;
   if (count <= 0 || unit <= 0) {
     return { start: 0, end: -1, leadingPad: 0, trailingPad: 0 };
   }
   const overscan = options.overscan === "auto" || options.overscan === void 0 ? Math.max(1, Math.ceil(stripWidth / unit)) : Math.max(0, options.overscan);
   const clampedTranslate = clampThumbTranslate(
-    translate,
+    translate2,
     getThumbTotalWidth(count, thumbWidth, thumbMargin),
     stripWidth
   );
@@ -132,12 +141,12 @@ function getThumbCorridorWindow(options) {
     trailingPad: (options.count - 1 - end) * unit
   };
 }
-function getScrubThumbIndex(translate, totalWidth, stripWidth, count) {
+function getScrubThumbIndex(translate2, totalWidth, stripWidth, count) {
   const max = totalWidth - stripWidth;
   if (count <= 1 || max <= 0) {
     return 0;
   }
-  const clamped = clampThumbTranslate(translate, totalWidth, stripWidth);
+  const clamped = clampThumbTranslate(translate2, totalWidth, stripWidth);
   return Math.round(clamped / max * (count - 1));
 }
 function getActiveThumbTranslate(index, thumbWidth, thumbMargin, stripWidth, totalWidth, pagerPosition, direction = "ltr") {
@@ -153,8 +162,298 @@ function getActiveThumbTranslate(index, thumbWidth, thumbMargin, stripWidth, tot
     case "right":
       position = stripWidth - thumbWidth;
   }
-  const translate = (thumbWidth + thumbMargin) * index - 1 - position;
-  return clampThumbTranslate(translate, totalWidth, stripWidth);
+  const translate2 = (thumbWidth + thumbMargin) * index - 1 - position;
+  return clampThumbTranslate(translate2, totalWidth, stripWidth);
+}
+const MOTION_SPRINGS = {
+  snap: { dampingRatio: 1, naturalFrequency: 28 },
+  glide: {
+    dampingRatio: SPRING_SETTLE_DAMPING,
+    naturalFrequency: SPRING_NATURAL_FREQUENCY
+  },
+  flight: { dampingRatio: 0.78, naturalFrequency: 13 },
+  flightY: { dampingRatio: 0.78, naturalFrequency: 10.4 },
+  flightScale: { dampingRatio: 1, naturalFrequency: 15 },
+  flightOut: { dampingRatio: 0.9, naturalFrequency: 16.9 },
+  flightOutY: { dampingRatio: 0.9, naturalFrequency: 13.5 },
+  flightScaleOut: { dampingRatio: 1, naturalFrequency: 19.5 },
+  bounce: { dampingRatio: 0.55, naturalFrequency: 18 },
+  drift: { dampingRatio: 1, naturalFrequency: 4 }
+};
+const SETTLE_FACTOR_1PCT = 6.64;
+const MIN_NAV_SPEED_MS = 1;
+function getNavSpring(speedMs) {
+  const seconds = Math.max(speedMs, MIN_NAV_SPEED_MS) / 1e3;
+  return {
+    dampingRatio: SPRING_SETTLE_DAMPING,
+    naturalFrequency: SETTLE_FACTOR_1PCT / seconds
+  };
+}
+const LINEAR_REST_DELTA = 1e-3;
+const LINEAR_REST_VELOCITY = 5e-5;
+const LINEAR_MIN_MS = 16;
+const LINEAR_MAX_MS = 6e3;
+const LINEAR_TOLERANCE = 15e-4;
+const linearCache = /* @__PURE__ */ new Map();
+const bezierCache = /* @__PURE__ */ new Map();
+function springKey(config) {
+  var _a, _b;
+  return `${(_a = config.dampingRatio) != null ? _a : SPRING_SETTLE_DAMPING}/${(_b = config.naturalFrequency) != null ? _b : SPRING_NATURAL_FREQUENCY}`;
+}
+function sampleUnitStep(config) {
+  const samples = [[0, 0]];
+  let state = { position: 0, velocity: 0 };
+  let t = 0;
+  while (t < LINEAR_MAX_MS) {
+    state = stepSpring(state, 1, 1, config);
+    t++;
+    samples.push([t, state.position]);
+    if (t > LINEAR_MIN_MS && Math.abs(state.position - 1) < LINEAR_REST_DELTA && Math.abs(state.velocity) < LINEAR_REST_VELOCITY) {
+      break;
+    }
+  }
+  const duration = t;
+  return {
+    points: samples.map(([time, p]) => [time / duration, p]),
+    duration
+  };
+}
+function simplify(points, tolerance) {
+  if (points.length < 3) {
+    return points;
+  }
+  const a = points[0];
+  const b = points[points.length - 1];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const length = Math.hypot(dx, dy) || 1;
+  let farthest = 0;
+  let index = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i];
+    const d = Math.abs(dy * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / length;
+    if (d > farthest) {
+      farthest = d;
+      index = i;
+    }
+  }
+  if (farthest > tolerance) {
+    const left = simplify(points.slice(0, index + 1), tolerance);
+    const right = simplify(points.slice(index), tolerance);
+    return left.slice(0, -1).concat(right);
+  }
+  return [a, b];
+}
+function round(n, decimals) {
+  const f = 10 ** decimals;
+  return Math.round(n * f) / f;
+}
+function springToLinear(config) {
+  const key = springKey(config);
+  const cached = linearCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const { points, duration } = sampleUnitStep(config);
+  const stops = simplify(points, LINEAR_TOLERANCE);
+  const parts = stops.map(([x, y], i) => {
+    if (i === 0) {
+      return "0";
+    }
+    if (i === stops.length - 1) {
+      return "1";
+    }
+    return `${round(y, 4)} ${round(x * 100, 2)}%`;
+  });
+  const result = {
+    easing: `linear(${parts.join(", ")})`,
+    duration,
+    stops: stops.length
+  };
+  linearCache.set(key, result);
+  return result;
+}
+function bezierY(x, x1, y1, x2, y2) {
+  let lo = 0;
+  let hi = 1;
+  let t = x;
+  for (let i = 0; i < 24; i++) {
+    const u2 = 1 - t;
+    const xt = 3 * u2 * u2 * t * x1 + 3 * u2 * t * t * x2 + t * t * t;
+    if (xt < x) {
+      lo = t;
+    } else {
+      hi = t;
+    }
+    t = (lo + hi) / 2;
+  }
+  const u = 1 - t;
+  return 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t;
+}
+const BEZIER_FIT_PROBES = 32;
+function springToCubicBezier(config) {
+  const key = springKey(config);
+  const cached = bezierCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const { points, duration } = sampleUnitStep(config);
+  const probes = [];
+  for (let i = 1; i < BEZIER_FIT_PROBES; i++) {
+    const x = i / BEZIER_FIT_PROBES;
+    const p = points[Math.round(x * (points.length - 1))];
+    probes.push([x, p[1]]);
+  }
+  const error = (x1, y1, x2, y2) => {
+    let worst = 0;
+    for (const [x, y] of probes) {
+      worst = Math.max(worst, Math.abs(bezierY(x, x1, y1, x2, y2) - y));
+      if (worst > best) {
+        break;
+      }
+    }
+    return worst;
+  };
+  let best = Infinity;
+  let bx1 = 0;
+  let by1 = 0;
+  let bx2 = 1;
+  let by2 = 1;
+  const search = (x1s, y1s, x2s, y2s) => {
+    for (const x1 of x1s) {
+      for (const y1 of y1s) {
+        for (const x2 of x2s) {
+          for (const y2 of y2s) {
+            const e = error(x1, y1, x2, y2);
+            if (e < best) {
+              best = e;
+              bx1 = x1;
+              by1 = y1;
+              bx2 = x2;
+              by2 = y2;
+            }
+          }
+        }
+      }
+    }
+  };
+  const range = (from, to, step, lo = -Infinity, hi = Infinity) => {
+    const out = [];
+    for (let v = from; v <= to + 1e-9; v += step) {
+      out.push(round(Math.min(Math.max(v, lo), hi), 3));
+    }
+    return out;
+  };
+  search(
+    range(0, 1, 0.1),
+    range(0, 1.6, 0.1),
+    range(0, 1, 0.1),
+    range(0, 1.6, 0.1)
+  );
+  search(
+    range(bx1 - 0.1, bx1 + 0.1, 0.02, 0, 1),
+    range(by1 - 0.1, by1 + 0.1, 0.02),
+    range(bx2 - 0.1, bx2 + 0.1, 0.02, 0, 1),
+    range(by2 - 0.1, by2 + 0.1, 0.02)
+  );
+  const result = {
+    easing: `cubic-bezier(${bx1}, ${by1}, ${bx2}, ${by2})`,
+    duration
+  };
+  bezierCache.set(key, result);
+  return result;
+}
+function getSpringEasing(config, supportsLinear) {
+  if (supportsLinear) {
+    const { easing, duration } = springToLinear(config);
+    return { easing, duration };
+  }
+  return springToCubicBezier(config);
+}
+let motionTimeScale = 1;
+function getMotionTimeScale() {
+  return motionTimeScale;
+}
+const INDICATOR_RING = {
+  /** Extra width, px, per px/ms of the ring's velocity. */
+  stretchPerVelocity: 22,
+  /** The stretch never exceeds this, px. */
+  maxStretch: 28,
+  /** The rounded caps' width, px (the stylesheet draws them). */
+  capPx: 6
+};
+const FOLLOWER_MAX_STEP_MS = 250;
+function translate(x) {
+  return `translate3d(${format(x)}px, 0, 0)`;
+}
+function clamp(value, lo, hi) {
+  return Math.min(hi, Math.max(lo, value));
+}
+function format(value) {
+  return Math.round(value * 1e4) / 1e4 || 0;
+}
+function isIndicatorGlide(from, to, travel) {
+  return travel !== 0 && Math.sign(to - from) === Math.sign(travel);
+}
+function getIndicatorPosition(travel, motion = "full") {
+  if (motion === "reduced" || !isIndicatorGlide(travel.from, travel.to, travel.travel)) {
+    return travel.index;
+  }
+  const t = clamp(Math.abs(travel.travel), 0, 1);
+  return format(travel.from + t * (travel.to - travel.from));
+}
+function getThumbLeft(position, thumbWidth, thumbMargin, totalWidth, direction = "ltr") {
+  const pitch = thumbWidth + thumbMargin;
+  return format(
+    direction === "rtl" ? totalWidth - position * pitch - thumbWidth : position * pitch
+  );
+}
+function getRingFrame(x, velocity, thumbWidth, ring = INDICATOR_RING) {
+  const stretch = Math.min(
+    ring.maxStretch,
+    Math.abs(velocity) * ring.stretchPerVelocity
+  );
+  return {
+    left: format(x - stretch / 2),
+    width: format(thumbWidth + stretch),
+    stretch: format(stretch)
+  };
+}
+function getRingParts(frame, capPx = INDICATOR_RING.capPx) {
+  const inner = Math.max(0, frame.width - 2 * capPx);
+  return {
+    lead: translate(frame.left),
+    body: `${translate(frame.left + capPx)} scaleX(${format(inner)})`,
+    trail: translate(frame.left + capPx + inner)
+  };
+}
+const FOLLOWER_REST = { delta: 0.05, velocity: 2e-3 };
+function createFollower(spring, start = 0) {
+  let state = { position: start, velocity: 0 };
+  let target = start;
+  return {
+    get state() {
+      return state;
+    },
+    get target() {
+      return target;
+    },
+    retarget(to) {
+      target = to;
+    },
+    jump(to) {
+      target = to;
+      state = { position: to, velocity: 0 };
+    },
+    step(dtMs) {
+      state = stepSpring(state, target, dtMs, spring);
+      const settled = Math.abs(state.position - target) < FOLLOWER_REST.delta && Math.abs(state.velocity) < FOLLOWER_REST.velocity;
+      if (settled) {
+        state = { position: target, velocity: 0 };
+      }
+      return settled;
+    }
+  };
 }
 const VELOCITY_WINDOW_MS = 100;
 const MIN_DISPLACEMENT = 1;
@@ -180,35 +479,61 @@ function getWindowedVelocity(samples, releaseTime, windowMs = VELOCITY_WINDOW_MS
     y: Math.abs(dy) > MIN_DISPLACEMENT ? dy / dt : 0
   };
 }
+let linearEasingSupport;
+function supportsLinearEasing() {
+  if (linearEasingSupport === void 0) {
+    linearEasingSupport = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("transition-timing-function", "linear(0, 1)");
+  }
+  return linearEasingSupport;
+}
+function getSpringTransition(spring) {
+  const config = typeof spring === "string" ? MOTION_SPRINGS[spring] : spring;
+  return getSpringEasing(config, supportsLinearEasing());
+}
 const MAX_FRAME_MS = 64;
-function runSprings(tracks, onFrame, onDone) {
+function runSprings(tracks, onFrame, onDone, handOff) {
   let raf = 0;
   let last = Date.now();
+  let elapsed = 0;
   const states = tracks.map((t) => ({
     position: t.from,
     velocity: t.velocity
   }));
   const frame = () => {
+    var _a, _b;
     const now = Date.now();
-    const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS);
+    const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS) * getMotionTimeScale();
     last = now;
+    elapsed += dt;
     let settled = true;
     tracks.forEach((t, i) => {
       states[i] = stepSpring(states[i], t.target, dt, t);
-      if (!isSpringSettled(states[i], t.target)) {
+      if (!isSpringSettled(
+        states[i],
+        t.target,
+        t.restDelta,
+        t.restVelocity
+      )) {
         settled = false;
       }
     });
     if (settled) {
-      onFrame(tracks.map((t) => t.target));
+      const targets = tracks.map((t) => t.target);
+      (_a = void 0) == null ? void 0 : _a.call(handOff, targets);
+      onFrame(targets);
       onDone == null ? void 0 : onDone();
       return;
     }
-    onFrame(states.map((s) => s.position));
+    const positions = states.map((s) => s.position);
+    (_b = void 0) == null ? void 0 : _b.call(handOff, positions);
+    onFrame(positions);
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
-  return () => cancelAnimationFrame(raf);
+  return () => {
+    cancelAnimationFrame(raf);
+    return elapsed;
+  };
 }
 const thumbnailsSettings = {
   thumbnail: true,
@@ -264,6 +589,9 @@ class Thumbnail {
     this.liveTranslateX = 0;
     this.scrubActive = false;
     this.scrubIndex = -1;
+    this.ringParts = [];
+    this.ringFrame = 0;
+    this.ringLastTime = 0;
     this.core = instance;
     this.$LG = $LG;
     return this;
@@ -315,15 +643,22 @@ class Thumbnail {
       }, 50);
     });
     this.core.LGel.on(`${lGEvents.beforeSlide}.thumb`, (event) => {
+      const { index } = event.detail;
+      if (!this.core.travelInProgress()) {
+        this.moveRing(index, this.scrubActive ? "jump" : "glide");
+      }
       if (this.scrubActive) {
         return;
       }
-      const { index } = event.detail;
       this.animateThumb(index);
     });
+    this.unwatchPosition = this.core.watchPosition(
+      (travel) => this.onTravel(travel)
+    );
     this.core.LGel.on(`${lGEvents.beforeOpen}.thumb`, () => {
       this.thumbOuterWidth = this.core.outer.get().offsetWidth;
       this.instantThumb = true;
+      this.moveRing(this.core.index, "jump");
     });
     this.core.LGel.on(`${lGEvents.afterOpen}.thumb`, () => {
       this.instantThumb = false;
@@ -357,8 +692,10 @@ class Thumbnail {
     }
     this.$thumbOuter = this.core.outer.find(".lg-thumb-outer").first();
     this.$lgThumb = this.core.outer.find(".lg-thumb").first();
+    this.buildRing();
     if (this.settings.animateThumb) {
-      this.core.outer.find(".lg-thumb").css("transition-duration", this.core.settings.speed + "ms").css("width", this.thumbTotalWidth + "px").css("position", "relative");
+      this.core.outer.find(".lg-thumb").css("width", this.thumbTotalWidth + "px").css("position", "relative");
+      this.setStripTransition(false);
     }
     this.renderThumbItems();
   }
@@ -462,6 +799,7 @@ class Thumbnail {
       this.$lgThumb.css("width", this.thumbTotalWidth + "px");
       this.$lgThumb.empty();
       this.renderThumbItems();
+      this.buildRing();
       this.animateThumb(this.core.index);
     }, 50);
     setTimeout(() => {
@@ -483,15 +821,25 @@ class Thumbnail {
       this.thumbOuterWidth
     );
   }
+  /**
+   * The strip's travel to the active thumb runs on the navigation
+   * spring, so an arrow press moves it on the same curve family the
+   * finger's release uses; `speed` keeps its meaning (within 1% at
+   * `speed` ms). The stylesheet's timing function stays as the
+   * no-script fallback.
+   */
+  setStripTransition(instant) {
+    const { easing, duration } = getSpringTransition(
+      getNavSpring(this.core.settings.speed)
+    );
+    this.$lgThumb.css("transition-duration", instant ? "0ms" : duration + "ms").css("transition-timing-function", easing);
+  }
   animateThumb(index) {
     if (this.cancelThumbSpring) {
       this.cancelThumbSpring();
       this.cancelThumbSpring = void 0;
     }
-    this.$lgThumb.css(
-      "transition-duration",
-      this.instantThumb ? "0ms" : this.core.settings.speed + "ms"
-    );
+    this.setStripTransition(this.instantThumb);
     if (this.settings.animateThumb) {
       this.translateX = getActiveThumbTranslate(
         index,
@@ -511,6 +859,102 @@ class Thumbnail {
   }
   canScrub() {
     return this.settings.scrubThumbnails && this.settings.animateThumb;
+  }
+  /** The ring sits in the strip, so it travels with it. */
+  buildRing() {
+    const ring = document.createElement("span");
+    ring.className = "lg-thumb-ring";
+    ring.setAttribute("aria-hidden", "true");
+    ring.style.height = this.settings.thumbHeight;
+    this.ringParts = [
+      "lg-thumb-ring-cap",
+      "lg-thumb-ring-rail",
+      "lg-thumb-ring-cap"
+    ].map((className) => {
+      const part = document.createElement("i");
+      part.className = className;
+      ring.appendChild(part);
+      return part;
+    });
+    this.$lgThumb.append(ring);
+    this.ring = ring;
+    this.ringFollower = createFollower(MOTION_SPRINGS.snap);
+    this.paintRing(this.ringX(this.core.index), 0);
+  }
+  /** The left edge, px within the strip, of the thumb at a fractional index. */
+  ringX(position) {
+    return getThumbLeft(
+      position,
+      this.settings.thumbWidth,
+      this.settings.thumbMargin,
+      this.thumbTotalWidth,
+      this.isRtl() ? "rtl" : "ltr"
+    );
+  }
+  paintRing(x, velocity) {
+    if (!this.ring) {
+      return;
+    }
+    const parts = getRingParts(
+      getRingFrame(x, velocity, this.settings.thumbWidth)
+    );
+    const [lead, rail, trail] = this.ringParts;
+    lead.style.transform = parts.lead;
+    rail.style.transform = parts.body;
+    trail.style.transform = parts.trail;
+  }
+  /**
+   * Send the ring to a thumb: at once (a drag, a scrub, reduced
+   * motion) or on the snap spring, which keeps its velocity when
+   * retargeted mid-glide.
+   */
+  moveRing(position, how) {
+    const follower = this.ringFollower;
+    if (!follower) {
+      return;
+    }
+    const x = this.ringX(position);
+    if (how === "jump" || this.core.settings.motion === "reduced") {
+      this.stopRing();
+      follower.jump(x);
+      this.paintRing(x, 0);
+      return;
+    }
+    follower.retarget(x);
+    if (!this.ringFrame) {
+      this.ringLastTime = 0;
+      this.ringFrame = requestAnimationFrame(() => this.stepRing());
+    }
+  }
+  stepRing() {
+    const follower = this.ringFollower;
+    if (!follower) {
+      this.ringFrame = 0;
+      return;
+    }
+    const now = Date.now();
+    const dt = (this.ringLastTime ? Math.min(
+      FOLLOWER_MAX_STEP_MS,
+      Math.max(0, now - this.ringLastTime)
+    ) : 16) * getMotionTimeScale();
+    this.ringLastTime = now;
+    const settled = follower.step(dt);
+    this.paintRing(follower.state.position, follower.state.velocity);
+    this.ringFrame = settled ? 0 : requestAnimationFrame(() => this.stepRing());
+  }
+  stopRing() {
+    if (this.ringFrame) {
+      cancelAnimationFrame(this.ringFrame);
+      this.ringFrame = 0;
+    }
+  }
+  /** The navigation's travel: the ring reads the fractional position. */
+  onTravel(travel) {
+    const position = getIndicatorPosition(
+      travel,
+      this.core.settings.motion
+    );
+    this.moveRing(position, travel.phase === "drag" ? "jump" : "glide");
   }
   /**
    * A scrub session starts on the first actual strip movement and
@@ -543,9 +987,9 @@ class Thumbnail {
     this.core.outer.removeClass("lg-thumb-scrubbing");
   }
   /** Live translate → slide, on drag frames and glide frames alike. */
-  scrubTo(translate) {
+  scrubTo(translate2) {
     const index = getScrubThumbIndex(
-      translate,
+      translate2,
       this.thumbTotalWidth,
       this.thumbOuterWidth,
       this.core.galleryItems.length
@@ -615,10 +1059,7 @@ class Thumbnail {
       this.thumbClickable = true;
       this.endScrub();
       this.liveTranslateX = this.translateX;
-      this.$lgThumb.css(
-        "transition-duration",
-        this.core.settings.speed + "ms"
-      );
+      this.setStripTransition(false);
       this.setTranslate(this.translateX);
       return thumbDragUtils;
     }
@@ -636,7 +1077,13 @@ class Thumbnail {
       this.renderThumbItems(this.core.index, { from, to: target });
     }
     this.cancelThumbSpring = runSprings(
-      [{ from, velocity: translateVelocity, target }],
+      [
+        __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+          from,
+          velocity: translateVelocity,
+          target
+        })
+      ],
       ([value]) => {
         this.liveTranslateX = value;
         this.setTranslate(value);
@@ -648,10 +1095,7 @@ class Thumbnail {
         this.cancelThumbSpring = void 0;
         this.translateX = target;
         this.endScrub();
-        this.$lgThumb.css(
-          "transition-duration",
-          this.core.settings.speed + "ms"
-        );
+        this.setStripTransition(false);
         if (this.isThumbWindowed()) {
           this.renderThumbItems();
         }
@@ -782,6 +1226,11 @@ class Thumbnail {
   }
   destroy() {
     this.endScrub();
+    this.stopRing();
+    if (this.unwatchPosition) {
+      this.unwatchPosition();
+      this.unwatchPosition = void 0;
+    }
     if (this.cancelThumbSpring) {
       this.cancelThumbSpring();
       this.cancelThumbSpring = void 0;

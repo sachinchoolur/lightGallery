@@ -313,6 +313,11 @@ export interface RotateLeftDetail {
      * Index of the slide
      */
     index: number;
+    /**
+     * True when a two-finger twist turned the photo (`pinchToRotate`),
+     * absent for the buttons.
+     */
+    gesture?: boolean;
 }
 
 /**
@@ -325,6 +330,11 @@ export interface RotateRightDetail {
      * Index of the slide
      */
     index: number;
+    /**
+     * True when a two-finger twist turned the photo (`pinchToRotate`),
+     * absent for the buttons.
+     */
+    gesture?: boolean;
 }
 
 /**

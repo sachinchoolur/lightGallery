@@ -1,0 +1,50 @@
+@use '../lg-mixins' as *;
+
+// The slide frame travels 1:1 with the finger; the photo inside counters
+// half of that, so it moves at half speed on screen and the frame's edge
+// passes over it like a window. A neighbour's photo therefore rests half
+// a width toward the centre, already in view when its frame arrives.
+.lg-css3 {
+    &.lg-parallax {
+        .lg-item {
+            overflow: hidden;
+
+            &.lg-prev-slide {
+                @include transform(translate3d(-100%, 0%, 0px));
+
+                .lg-img-wrap {
+                    @include transform(translate3d(50%, 0%, 0px));
+                }
+            }
+
+            &.lg-next-slide {
+                @include transform(translate3d(100%, 0%, 0px));
+
+                .lg-img-wrap {
+                    @include transform(translate3d(-50%, 0%, 0px));
+                }
+            }
+
+            &.lg-current {
+                @include transform(translate3d(0%, 0%, 0px));
+
+                .lg-img-wrap {
+                    @include transform(translate3d(0%, 0%, 0px));
+                }
+            }
+
+            // The photo wrap carries no transition: every move it makes
+            // in this mode is a frame the gallery writes (the drag, the
+            // release spring, a press on the position engine), and the
+            // rest it is handed back to equals the last frame.
+            &.lg-prev-slide,
+            &.lg-next-slide,
+            &.lg-current {
+                @include transitionCustom(
+                    transform 1s cubic-bezier(0, 0, 0.25, 1) 0s,
+                    opacity 0.1s ease 0s
+                );
+            }
+        }
+    }
+}

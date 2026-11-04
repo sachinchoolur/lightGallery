@@ -1,7 +1,10 @@
 import {
     fitImageSize,
+    getOriginPose,
     getOriginTransform,
     isUsableOriginRect,
+    type OriginPose,
+    type OriginTransformInput,
     getVideoInfo,
     parseImageSize,
 } from '@lightgallery/headless';
@@ -236,6 +239,16 @@ export interface GalleryItem {
      */
     lgSize?: string;
 
+    /**
+     * Autoplay plugin, `kenBurns`: the point on the photo the dwell's
+     * drift scales toward, as fractions of its width and height (0..1),
+     * `"x,y"` on the element or `{ x, y }` on a dynamic item. The centre
+     * when unset.
+     * @version 3.3
+     * @dataAttr data-focal-point
+     */
+    focalPoint?: string | { x: number; y: number };
+
     __slideVideoInfo?: VideoInfo;
     [key: string]: any;
 }
@@ -267,6 +280,7 @@ const defaultDynamicOptions = [
     'disqusIdentifier',
     'disqusUrl',
     'lgSize',
+    'focalPoint',
 ];
 
 // Convert html data-attribute to camalcase
@@ -310,16 +324,17 @@ const utils = {
      * Fit the media's original size into the container. The size comes from
      * the element's `data-lg-size` attribute, then the item's `lgSize`
      * field, then `defaultLgSize`. Used for the zoom-from-origin animation.
+     * A dynamic gallery's item has no element: the item's size alone.
      */
     getSize(
-        el: HTMLElement,
+        el: HTMLElement | undefined,
         container: lgQuery,
         spacing = 0,
         defaultLgSize?: string,
         itemLgSize?: string,
     ): ImageSize | undefined {
-        const LGel = $LG(el);
-        const lgSize = LGel.attr('data-lg-size') || itemLgSize || defaultLgSize;
+        const lgSize =
+            (el && $LG(el).attr('data-lg-size')) || itemLgSize || defaultLgSize;
 
         const parsed = parseImageSize(lgSize, window.innerWidth);
         if (!parsed) {
@@ -338,13 +353,13 @@ const utils = {
      * @param {jQuery Element}
      * @returns {String} Transform CSS string
      */
-    getTransform(
+    measureOrigin(
         el: HTMLElement,
         container: lgQuery,
         top: number,
         bottom: number,
         imageSize?: ImageSize,
-    ): string | undefined {
+    ): OriginTransformInput | undefined {
         // Degenerate measurement (zero-sized/hidden viewport, offsets
         // taller than the stage): the shared math would emit a mirrored
         // flight, fall back to the startClass fade instead (the sibling
@@ -380,7 +395,7 @@ const utils = {
             return;
         }
 
-        return getOriginTransform({
+        return {
             triggerRect,
             containerRect: {
                 left: containerRect.left,
@@ -393,7 +408,29 @@ const utils = {
             top,
             bottom,
             imageSize,
-        });
+        };
+    },
+
+    getOriginPose(
+        el: HTMLElement,
+        container: lgQuery,
+        top: number,
+        bottom: number,
+        imageSize?: ImageSize,
+    ): OriginPose | undefined {
+        const input = this.measureOrigin(el, container, top, bottom, imageSize);
+        return input ? getOriginPose(input) : undefined;
+    },
+
+    getTransform(
+        el: HTMLElement,
+        container: lgQuery,
+        top: number,
+        bottom: number,
+        imageSize?: ImageSize,
+    ): string | undefined {
+        const input = this.measureOrigin(el, container, top, bottom, imageSize);
+        return input ? getOriginTransform(input) : undefined;
     },
 
     getIframeMarkup(

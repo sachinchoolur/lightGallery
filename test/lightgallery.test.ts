@@ -403,11 +403,13 @@ describe('Plugins', () => {
     });
 });
 
-describe('zoom-from-origin flight landing', () => {
-    // The first-slide real image must land only once the flight's
-    // transform transition has ended — a fixed offset lands mid-flight
-    // whenever the transition starts late (busy main thread) and the
-    // image is fast (cached), swapping it in over the scaling thumb.
+describe('zoom-from-origin flight landing on the CSS curve', () => {
+    // A plugin's flight (its own transform, as the origin crop gives)
+    // runs as a CSS transition. The first-slide real image must land
+    // only once that transition has ended — a fixed offset lands
+    // mid-flight whenever the transition starts late (busy main thread)
+    // and the image is fast (cached), swapping it in over the scaling
+    // thumb. The built-in flight runs on springs (see flight.test.ts).
     const transitionEvent = (type: string, propertyName: string) =>
         Object.assign(new Event(type, { bubbles: true }), { propertyName });
     let rectSpy: jest.SpyInstance;
@@ -437,10 +439,16 @@ describe('zoom-from-origin flight landing', () => {
         jest.useRealTimers();
     });
     const open = () => {
-        lightGallery(document.getElementById('lightGallery') as HTMLElement, {
-            zoomFromOrigin: true,
-            startAnimationDuration: 400,
-        });
+        const lg = lightGallery(
+            document.getElementById('lightGallery') as HTMLElement,
+            {
+                zoomFromOrigin: true,
+                startAnimationDuration: 400,
+            },
+        );
+        // A plugin's own transform keeps the CSS curve.
+        lg.getOriginTransform = () =>
+            'translate3d(1px, 2px, 0) scale3d(0.5, 0.5, 1)';
         // Click the trigger: the flight needs the origin element.
         (document.querySelector('#lightGallery a') as HTMLElement).click();
         jest.advanceTimersByTime(20);
@@ -501,6 +509,8 @@ describe('zoom-from-origin flight landing', () => {
         );
         jest.advanceTimersByTime(1000);
         lg.closeGallery();
+        // The chrome leaves first; the flight starts once it has gone.
+        jest.advanceTimersByTime(150);
         expect(item.style.transform).toBe(
             'translate3d(1px, 2px, 0) scale3d(0.5, 0.5, 1)',
         );
@@ -575,12 +585,15 @@ describe('closing without a thumbnail to return to', () => {
 
         lg.closeGallery();
         const outer = document.querySelector('.lg-outer')!;
+        // The chrome leaves at once; the flight starts once it has gone.
         expect(outer).toHaveClass('lg-closing');
-        expect(outer).toHaveClass('lg-zoom-from-image');
         expect(outer).toHaveClass('lg-close-to-center');
         const item = document.querySelector(
             '.lg-item.lg-current',
         ) as HTMLElement;
+        expect(item).not.toHaveClass('lg-start-end-progress');
+        jest.advanceTimersByTime(150);
+        expect(outer).toHaveClass('lg-zoom-from-image');
         expect(item).toHaveClass('lg-start-end-progress');
         expect(item.style.transform).toBe(CENTER);
         expect(item.style.transitionDuration).toBe('400ms');
@@ -600,6 +613,7 @@ describe('closing without a thumbnail to return to', () => {
         const outer = document.querySelector('.lg-outer')!;
         expect(outer).toHaveClass('lg-closing');
         expect(outer).not.toHaveClass('lg-close-to-center');
+        jest.advanceTimersByTime(150);
         const item = document.querySelector(
             '.lg-item.lg-current',
         ) as HTMLElement;
@@ -632,6 +646,7 @@ describe('closing without a thumbnail to return to', () => {
         const outer = document.querySelector('.lg-outer')!;
         expect(outer).toHaveClass('lg-closing');
         expect(outer).toHaveClass('lg-close-to-center');
+        jest.advanceTimersByTime(150);
         const item = document.querySelector(
             '.lg-item.lg-current',
         ) as HTMLElement;
@@ -735,12 +750,26 @@ describe('drag hand-back ordering', () => {
     // while lg-dragging still pins transition-duration to 0s. Anything
     // done after it animates, and the outgoing slide is seen gliding
     // back toward the centre as it fades.
-    const endDragVisuals = (
-        LightGallery.prototype as unknown as Record<string, () => void>
-    )['endDragVisuals'];
+    const prototype = LightGallery.prototype as unknown as Record<
+        string,
+        () => void
+    >;
+    const endDragVisuals = prototype['endDragVisuals'];
+    const clearCaptionFrame = prototype['clearCaptionFrame'];
 
     const record = (mode: string): string[] => {
         const order: string[] = [];
+        // The caption bar: its inline opacity going back to '' is the
+        // caption clear.
+        const caption = {
+            style: {
+                set opacity(_value: string) {
+                    order.push('clear-caption');
+                },
+                transform: '',
+                transitionProperty: '',
+            },
+        };
         const outer = {
             find: () => ({
                 removeAttr: () => {
@@ -757,7 +786,13 @@ describe('drag hand-back ordering', () => {
                 order.push(`remove:${name}`);
             },
         };
-        endDragVisuals.call({ settings: { mode }, outer });
+        endDragVisuals.call({
+            settings: { mode },
+            outer,
+            clearCaptionFrame,
+            captionEl: () => caption,
+            notifyPosition: () => undefined,
+        });
         return order;
     };
 
@@ -766,6 +801,7 @@ describe('drag hand-back ordering', () => {
         // ran as lg-slide.
         expect(record('lg-custom')).toEqual([
             'clear-inline-styles',
+            'clear-caption',
             'remove:lg-slide',
             'flush',
             'remove:lg-dragging',
@@ -775,6 +811,7 @@ describe('drag hand-back ordering', () => {
     it('leaves the mode class alone when slide IS the mode', () => {
         expect(record('lg-slide')).toEqual([
             'clear-inline-styles',
+            'clear-caption',
             'flush',
             'remove:lg-dragging',
         ]);
@@ -783,6 +820,7 @@ describe('drag hand-back ordering', () => {
     it('leaves the mode class alone when the mode follows the finger', () => {
         expect(record('lg-fade')).toEqual([
             'clear-inline-styles',
+            'clear-caption',
             'flush',
             'remove:lg-dragging',
         ]);
@@ -902,6 +940,118 @@ describe('horizontal drag in a crossfade mode', () => {
         expect(next.style.opacity).toBe('');
         expect(outer).not.toHaveClass('lg-dragging');
         expect(outer).not.toHaveClass('lg-slide');
+    });
+
+    it('moves the parallax frame with the finger and its photo at half speed, home at rest', () => {
+        // lg-parallax: the slide frame is pinned to the finger and the
+        // photo wrap inside counters half of it; the neighbour's photo
+        // rests half a width toward the centre. At rest the wraps go
+        // back to the stylesheet with the slides.
+        const { lg, slide } = open({ mode: 'lg-parallax' });
+        const outer = document.querySelector('.lg-outer')!;
+        const wrap = slide.querySelector<HTMLElement>('.lg-img-wrap')!;
+        expect(wrap).not.toBeNull();
+        fireTouch(slide, 'touchstart', 200);
+        fireTouch(slide, 'touchmove', 150);
+        const next = document.querySelector<HTMLElement>(
+            '.lg-item.lg-next-slide',
+        )!;
+        expect(slide.style.transform).toBe('translate3d(-10%, 0%, 0)');
+        expect(wrap.style.transform).toBe('translate3d(5%, 0%, 0)');
+        expect(next.style.transform).toBe('translate3d(90%, 0%, 0)');
+        const nextWrap = next.querySelector<HTMLElement>('.lg-img-wrap');
+        if (nextWrap) {
+            expect(nextWrap.style.transform).toBe('translate3d(-45%, 0%, 0)');
+        }
+        expect(outer).not.toHaveClass('lg-slide');
+
+        fireTouch(slide, 'touchmove', 0);
+        fireTouch(slide, 'touchend', 0);
+        jest.advanceTimersByTime(50);
+        expect(lg.index).toBe(1);
+
+        jest.advanceTimersByTime(2000);
+        expect(slide.style.transform).toBe('');
+        expect(wrap.style.transform).toBe('');
+        expect(next.style.transform).toBe('');
+        expect(nextWrap?.style.transform ?? '').toBe('');
+        expect(outer).not.toHaveClass('lg-dragging');
+    });
+
+    it('wipes the next photo in behind a lit cut in lg-wipe, the photo still, home at rest', () => {
+        // lg-wipe: the next card is a window pinned to the finger whose
+        // photo wrap counters all of its travel; the cut's edge is lit
+        // through --lg-shade. The current photo drifts and dims in
+        // place, its wrap at the identity. At rest every inline style
+        // is gone, wraps and edge with it.
+        const { lg, slide } = open({ mode: 'lg-wipe' });
+        const outer = document.querySelector('.lg-outer')!;
+        const wrap = slide.querySelector<HTMLElement>('.lg-img-wrap')!;
+        fireTouch(slide, 'touchstart', 200);
+        fireTouch(slide, 'touchmove', 150);
+        const next = document.querySelector<HTMLElement>(
+            '.lg-item.lg-next-slide',
+        )!;
+        const nextWrap = next.querySelector<HTMLElement>('.lg-img-wrap');
+        expect(slide.style.transform).toBe('translate3d(-1.5%, 0%, 0)');
+        expect(slide.style.opacity).toBe('0.96');
+        expect(wrap.style.transform).toBe('translate3d(0%, 0%, 0)');
+        expect(slide.style.getPropertyValue('--lg-shade')).toBe('0');
+        expect(next.style.transform).toBe('translate3d(90%, 0%, 0)');
+        if (nextWrap) {
+            expect(nextWrap.style.transform).toBe('translate3d(-90%, 0%, 0)');
+        }
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('1');
+        expect(outer).not.toHaveClass('lg-slide');
+
+        fireTouch(slide, 'touchmove', 0);
+        fireTouch(slide, 'touchend', 0);
+        jest.advanceTimersByTime(50);
+        expect(lg.index).toBe(1);
+
+        jest.advanceTimersByTime(2000);
+        expect(slide.style.transform).toBe('');
+        expect(wrap.style.transform).toBe('');
+        expect(next.style.transform).toBe('');
+        expect(nextWrap?.style.transform ?? '').toBe('');
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('');
+        expect(outer).not.toHaveClass('lg-dragging');
+    });
+
+    it('slides the next card over the current one in lg-stack, shade and all, home at rest', () => {
+        // lg-stack: the next card is pinned to the finger and casts the
+        // edge shade (the --lg-shade property the stylesheet draws from);
+        // the current card drifts, shrinks and dims toward its covered
+        // rest. At rest every inline style is gone, the shade with it.
+        const { lg, slide } = open({ mode: 'lg-stack' });
+        const outer = document.querySelector('.lg-outer')!;
+        fireTouch(slide, 'touchstart', 200);
+        fireTouch(slide, 'touchmove', 150);
+        const next = document.querySelector<HTMLElement>(
+            '.lg-item.lg-next-slide',
+        )!;
+        expect(slide.style.transform).toBe(
+            'scale3d(0.994, 0.994, 1) translate3d(-2.2%, 0%, 0)',
+        );
+        expect(slide.style.opacity).toBe('0.95');
+        expect(slide.style.getPropertyValue('--lg-shade')).toBe('0');
+        expect(next.style.transform).toBe(
+            'scale3d(1, 1, 1) translate3d(90%, 0%, 0)',
+        );
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('0.3');
+        expect(outer).not.toHaveClass('lg-slide');
+
+        fireTouch(slide, 'touchmove', 0);
+        fireTouch(slide, 'touchend', 0);
+        jest.advanceTimersByTime(50);
+        expect(lg.index).toBe(1);
+
+        jest.advanceTimersByTime(2000);
+        expect(slide.style.transform).toBe('');
+        expect(slide.style.getPropertyValue('--lg-shade')).toBe('');
+        expect(next.style.transform).toBe('');
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('');
+        expect(outer).not.toHaveClass('lg-dragging');
     });
 });
 
@@ -1062,5 +1212,80 @@ describe('dynamic mode lgSize', () => {
             document.getElementById('lightGallery') as HTMLElement,
         );
         expect(lg.galleryItems[0].lgSize).toBe('1600-1067');
+    });
+});
+
+describe('slide-end bump (vanilla)', () => {
+    beforeEach(() => {
+        jest.useFakeTimers();
+        document.body.innerHTML = `<div id="lightGallery">
+                <a href="a.png"><img src="a-thumb.png" /></a>
+                <a href="b.png"><img src="b-thumb.png" /></a>
+            </div>`;
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('kicks the current slide with a spring impulse and settles back', () => {
+        const LG = lightGallery(
+            document.getElementById('lightGallery') as HTMLElement,
+            { loop: false, speed: 0, startAnimationDuration: 0 },
+        );
+        LG.openGallery(1);
+        jest.advanceTimersByTime(500);
+        const outer = document.querySelector('.lg-outer')!;
+        const current = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+
+        LG.goToNextSlide();
+        jest.advanceTimersByTime(32);
+        // No wrap, and the bump moves the current slide toward the next
+        // side (leftward) with no class-driven keyframe.
+        expect(LG.index).toBe(1);
+        expect(outer).toHaveClass('lg-dragging');
+        expect(current.style.transform).toMatch(/translate3d\(-\d/);
+        expect(outer).not.toHaveClass('lg-right-end');
+
+        // At rest the inline transform is gone and transitions are back.
+        jest.advanceTimersByTime(1500);
+        expect(current.style.transform).toBe('');
+        expect(outer).not.toHaveClass('lg-dragging');
+
+        LG.destroy();
+    });
+
+    it('bumps the other way at the first slide, and not at all under reduced motion', () => {
+        const LG = lightGallery(
+            document.getElementById('lightGallery') as HTMLElement,
+            { loop: false, speed: 0, startAnimationDuration: 0 },
+        );
+        LG.openGallery(0);
+        jest.advanceTimersByTime(500);
+        const current = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        LG.goToPrevSlide();
+        jest.advanceTimersByTime(32);
+        expect(current.style.transform).toMatch(/translate3d\(\d/);
+        jest.advanceTimersByTime(1500);
+        LG.destroy();
+
+        const calm = lightGallery(
+            document.getElementById('lightGallery') as HTMLElement,
+            { loop: false, motion: 'reduced' },
+        );
+        calm.openGallery(0);
+        // Past the destroyed gallery's teardown (its chrome exit plus the
+        // close flight), so the query below finds the calm one.
+        jest.advanceTimersByTime(700);
+        const calmCurrent = document.querySelector<HTMLElement>(
+            '.lg-item.lg-current',
+        )!;
+        calm.goToPrevSlide();
+        jest.advanceTimersByTime(32);
+        expect(calmCurrent.style.transform).toBe('');
+        calm.destroy();
     });
 });

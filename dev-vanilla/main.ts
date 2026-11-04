@@ -1,4 +1,5 @@
 import lightGallery from '../src/index';
+import { startMotionLab } from './motion-lab';
 import { ICON_SETS } from './icon-sets';
 import { LightGallery } from '../src/lightgallery';
 import Thumbnail from '../src/plugins/thumbnail/lg-thumbnail';
@@ -61,6 +62,47 @@ const SOURCES: Source[] = [
     { id: 1044, title: 'Foggy shore' },
     { id: 1051, title: 'Ridge line' },
 ];
+
+/**
+ * The motion reel's eight scenes (drawn in canvas, exported once to
+ * `public/reel/`), so the demo opens on the same photos as the reel's
+ * hero gallery; the thumbnails match its strip (64 × 48, 6 px apart).
+ */
+const REEL: { slug: string; name: string; w: number; h: number }[] = [
+    { slug: 'ember-ridge', name: 'Ember Ridge', w: 1400, h: 933 },
+    { slug: 'blue-hour-fjord', name: 'Blue Hour Fjord', w: 1400, h: 875 },
+    { slug: 'saltpan-dawn', name: 'Saltpan Dawn', w: 1400, h: 788 },
+    { slug: 'aurora-station', name: 'Aurora Station', w: 1050, h: 1400 },
+    { slug: 'mist-valley', name: 'Mist Valley', w: 1400, h: 1050 },
+    { slug: 'dune-sea', name: 'Dune Sea', w: 1400, h: 933 },
+    { slug: 'glacier-noon', name: 'Glacier Noon', w: 1400, h: 933 },
+    { slug: 'red-mesa', name: 'Red Mesa', w: 1400, h: 788 },
+];
+
+/** Where each reel scene's drift goes (its sun, moon or horizon). */
+const REEL_FOCAL: Record<string, string> = {
+    'ember-ridge': '0.5,0.4',
+    'blue-hour-fjord': '0.6,0.35',
+    'saltpan-dawn': '0.5,0.3',
+    'aurora-station': '0.5,0.3',
+    'mist-valley': '0.45,0.55',
+    'dune-sea': '0.65,0.4',
+    'glacier-noon': '0.5,0.45',
+    'red-mesa': '0.5,0.35',
+};
+
+const reelAnchor = (
+    { slug, name, w, h }: (typeof REEL)[number],
+    focal?: string,
+) => `
+    <a
+        href="/reel/${slug}.jpg"
+        data-lg-size="${w}-${h}"
+        ${focal ? `data-focal-point="${focal}"` : ''}
+        data-sub-html="<h4>${name}</h4><p>${w} × ${h} · drawn in canvas</p>"
+    >
+        <img src="/reel/${slug}-thumb.jpg" alt="${name}" />
+    </a>`;
 
 const imageAnchor = ({ id, title, portrait }: Source) => {
     const [w, h] = portrait ? [1067, 1600] : [1600, 1067];
@@ -142,6 +184,12 @@ interface Scenario {
     mount(host: HTMLElement): () => void;
 }
 
+// `?motion=reduced` (or full/auto) forces the motion setting on every
+// grid scenario, to review the calm profile without an OS switch.
+const motionOverride = new URLSearchParams(window.location.search).get(
+    'motion',
+) as 'auto' | 'full' | 'reduced' | null;
+
 /** Grid-trigger scenario: inline anchors + a lightGallery over them. */
 const gridScenario = (
     html: string,
@@ -153,7 +201,11 @@ const gridScenario = (
         grid.className = gridClass;
         grid.innerHTML = html;
         host.appendChild(grid);
-        const instance = lightGallery(grid, { selector: 'a', ...settings });
+        const instance = lightGallery(grid, {
+            selector: 'a',
+            ...settings,
+            ...(motionOverride ? { motion: motionOverride } : {}),
+        });
         (window as unknown as { lg: unknown }).lg = instance;
         return () => instance.destroy();
     };
@@ -213,6 +265,9 @@ const TRANSITION_MODES: GalleryMode[] = [
     'lg-soft-zoom',
     'lg-scale-up',
     'lg-slide-skew',
+    'lg-parallax',
+    'lg-stack',
+    'lg-wipe',
 ];
 
 const dynamicHost = () => {
@@ -222,6 +277,36 @@ const dynamicHost = () => {
 };
 
 const SCENARIOS: Scenario[] = [
+    {
+        id: 'reel',
+        title: 'Reel',
+        note: "The motion reel's scenes and thumbnail strip, for comparing against it.",
+        mount: gridScenario(REEL.map(reelAnchor).join(''), {
+            plugins: [Thumbnail, Zoom],
+            thumbWidth: 64,
+            thumbHeight: '48px',
+            thumbMargin: 6,
+        }),
+    },
+    {
+        id: 'autoplay',
+        title: 'Autoplay',
+        note: 'Slideshow with Ken Burns: each photo drifts toward its focal point through the dwell; a drag eases it back.',
+        mount: gridScenario(
+            REEL.map((scene) => reelAnchor(scene, REEL_FOCAL[scene.slug])).join(
+                '',
+            ),
+            {
+                plugins: [Thumbnail, Autoplay],
+                slideShowAutoplay: true,
+                slideShowInterval: 3000,
+                kenBurns: true,
+                thumbWidth: 64,
+                thumbHeight: '48px',
+                thumbMargin: 6,
+            },
+        ),
+    },
     {
         id: 'images',
         title: 'Images',
@@ -557,6 +642,9 @@ const SCENARIOS: Scenario[] = [
 ];
 
 // ── Hash-routed scenario shell (shared shape across the four rigs) ──────
+
+// `?motion=lab`: slow motion and a HUD over any scenario.
+startMotionLab();
 
 const root = document.getElementById('gallery')!;
 root.innerHTML = `

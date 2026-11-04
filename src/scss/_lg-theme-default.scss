@@ -29,8 +29,9 @@
     outline: none;
     border: none;
 
+    // A disabled arrow (an end without loop) dims instead of hiding:
+    // the opacity lives with the chrome rules in lightgallery-core.
     &.disabled {
-        opacity: 0 !important;
         cursor: default;
     }
 
@@ -48,50 +49,6 @@
 
 .lg-prev {
     left: 20px;
-}
-
-@include keyframes(lg-right-end) {
-    0% {
-        left: 0;
-    }
-
-    50% {
-        left: -30px;
-    }
-
-    100% {
-        left: 0;
-    }
-}
-
-@include keyframes(lg-left-end) {
-    0% {
-        left: 0;
-    }
-
-    50% {
-        left: 30px;
-    }
-
-    100% {
-        left: 0;
-    }
-}
-
-.lg-outer {
-    &.lg-right-end {
-        .lg-object {
-            @include animation(lg-right-end 0.3s);
-            position: relative;
-        }
-    }
-
-    &.lg-left-end {
-        .lg-object {
-            @include animation(lg-left-end 0.3s);
-            position: relative;
-        }
-    }
 }
 
 // lg toolbar
@@ -247,23 +204,85 @@
     color: $lg-icon-color;
     display: inline-block;
     font-size: $lg-counter-font-size;
+    line-height: 1.25;
     padding-left: 20px;
     padding-top: 12px;
     height: 47px;
     vertical-align: middle;
 }
 
+// The current number is a one-line window over a column of digits that
+// rolls with the navigation (next rolls up; the runtime writes the
+// column's lift inline, in rows of 1.25em). The digits are drawn from a
+// data attribute and hidden from assistive tech; the stable text beside
+// them is what a screen reader, and a test, reads.
+.lg-counter-current {
+    display: inline-block;
+    position: relative;
+    overflow: hidden;
+    height: 1.25em;
+    vertical-align: top;
+    text-align: right;
+}
+.lg-counter-roll {
+    display: block;
+    will-change: transform;
+
+    i {
+        display: block;
+        height: 1.25em;
+        font-style: normal;
+
+        &::before {
+            content: attr(data-lg-n) ' ';
+        }
+    }
+}
+.lg-counter-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+// The close: the chrome leaves together, back along its entrance
+// vectors, faster than it arrived (`--lg-chrome-out`, 0.6× the snap
+// spring), before the flight starts.
 .lg-closing {
     .lg-toolbar,
     .lg-prev,
     .lg-next,
-    .lg-sub-html {
+    .lg-sub-html,
+    .lg-components,
+    .lg-thumb-item {
         opacity: 0;
-        @include transitionCustom(
-            transform 0.08s cubic-bezier(0, 0, 0.25, 1) 0s,
-            opacity 0.08s cubic-bezier(0, 0, 0.25, 1) 0s,
-            color 0.08s linear
-        );
+        transition: transform var(--lg-chrome-out, 142ms)
+                var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) 0ms,
+            opacity var(--lg-chrome-out, 142ms)
+                var(--lg-chrome-easing, cubic-bezier(0.2, 0.9, 0.3, 1)) 0ms;
+    }
+    .lg-toolbar {
+        @include translate3d(0, -10px, 0);
+    }
+    .lg-prev {
+        @include translate3d(-14px, 0, 0);
+    }
+    .lg-next {
+        @include translate3d(14px, 0, 0);
+    }
+    .lg-sub-html {
+        @include translate3d(0, 8px, 0);
+    }
+    .lg-components {
+        @include translate3d(0, 26px, 0);
+    }
+    .lg-thumb-item {
+        @include translate3d(0, 10px, 0);
     }
 }
 

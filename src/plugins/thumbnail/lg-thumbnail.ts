@@ -1,11 +1,22 @@
 import {
+    FOLLOWER_MAX_STEP_MS,
+    MOTION_SPRINGS,
     clampThumbTranslate,
+    createFollower,
+    getNavSpring,
     getActiveThumbTranslate,
     getElasticThumbTranslate,
+    getIndicatorPosition,
+    getMotionTimeScale,
+    getRingFrame,
+    getRingParts,
     getScrubThumbIndex,
+    getThumbLeft,
     getThumbCorridorWindow,
     getThumbTotalWidth,
     getThumbWindow,
+    type Follower,
+    type IndicatorTravel,
     type ThumbWindow,
     getWindowedVelocity,
     project,
@@ -14,6 +25,7 @@ import {
     thumbnailDefaultIcons,
 } from '@lightgallery/headless';
 
+import { getSpringTransition } from '../../lg-motion';
 import { runSprings } from '../../lg-spring-runner';
 
 import {
@@ -66,6 +78,18 @@ export default class Thumbnail {
     private scrubActive = false;
     private scrubIndex = -1;
     private scrubSavedSpeed?: number;
+    // The ring that marks the current thumb: it glides between thumbs
+    // on the snap spring and stretches with its speed; a drag places it
+    // directly. Its left edge and length are two variables the
+    // stylesheet draws from.
+    private ring?: HTMLElement;
+    // The ring's parts (left cap, rail, right cap): their transforms are
+    // written inline per frame.
+    private ringParts: HTMLElement[] = [];
+    private ringFollower?: Follower;
+    private ringFrame = 0;
+    private ringLastTime = 0;
+    private unwatchPosition?: () => void;
     private settings!: ThumbnailsSettings;
     private $LG!: LgQuery;
     constructor(instance: LightGallery, $LG: LgQuery) {
@@ -139,17 +163,26 @@ export default class Thumbnail {
         });
 
         this.core.LGel.on(`${lGEvents.beforeSlide}.thumb`, (event) => {
+            const { index } = event.detail;
+            // A navigation that is not a travel (a thumb press, a far
+            // jump) glides the ring there; a scrub's steps place it.
+            if (!this.core.travelInProgress()) {
+                this.moveRing(index, this.scrubActive ? 'jump' : 'glide');
+            }
             // Mid-scrub the finger owns the strip; re-centering against
             // the scrub's own navigation would fight it.
             if (this.scrubActive) {
                 return;
             }
-            const { index } = event.detail;
             this.animateThumb(index);
         });
+        this.unwatchPosition = this.core.watchPosition((travel) =>
+            this.onTravel(travel),
+        );
         this.core.LGel.on(`${lGEvents.beforeOpen}.thumb`, () => {
             this.thumbOuterWidth = this.core.outer.get().offsetWidth;
             this.instantThumb = true;
+            this.moveRing(this.core.index, 'jump');
         });
         this.core.LGel.on(`${lGEvents.afterOpen}.thumb`, () => {
             this.instantThumb = false;
@@ -190,13 +223,14 @@ export default class Thumbnail {
 
         this.$thumbOuter = this.core.outer.find('.lg-thumb-outer').first();
         this.$lgThumb = this.core.outer.find('.lg-thumb').first();
+        this.buildRing();
 
         if (this.settings.animateThumb) {
             this.core.outer
                 .find('.lg-thumb')
-                .css('transition-duration', this.core.settings.speed + 'ms')
                 .css('width', this.thumbTotalWidth + 'px')
                 .css('position', 'relative');
+            this.setStripTransition(false);
         }
 
         this.renderThumbItems();
@@ -331,6 +365,7 @@ export default class Thumbnail {
             this.$lgThumb.css('width', this.thumbTotalWidth + 'px');
             this.$lgThumb.empty();
             this.renderThumbItems();
+            this.buildRing();
             this.animateThumb(this.core.index);
         }, 50);
         setTimeout(() => {
@@ -361,16 +396,29 @@ export default class Thumbnail {
         );
     }
 
+    /**
+     * The strip's travel to the active thumb runs on the navigation
+     * spring, so an arrow press moves it on the same curve family the
+     * finger's release uses; `speed` keeps its meaning (within 1% at
+     * `speed` ms). The stylesheet's timing function stays as the
+     * no-script fallback.
+     */
+    private setStripTransition(instant: boolean): void {
+        const { easing, duration } = getSpringTransition(
+            getNavSpring(this.core.settings.speed),
+        );
+        this.$lgThumb
+            .css('transition-duration', instant ? '0ms' : duration + 'ms')
+            .css('transition-timing-function', easing);
+    }
+
     animateThumb(index: number): void {
         // A slide change owns the strip: stop any release glide first.
         if (this.cancelThumbSpring) {
             this.cancelThumbSpring();
             this.cancelThumbSpring = undefined;
         }
-        this.$lgThumb.css(
-            'transition-duration',
-            this.instantThumb ? '0ms' : this.core.settings.speed + 'ms',
-        );
+        this.setStripTransition(this.instantThumb);
         if (this.settings.animateThumb) {
             this.translateX = getActiveThumbTranslate(
                 index,
@@ -391,6 +439,124 @@ export default class Thumbnail {
 
     private canScrub(): boolean {
         return this.settings.scrubThumbnails && this.settings.animateThumb;
+    }
+
+    /** The ring sits in the strip, so it travels with it. */
+    private buildRing(): void {
+        const ring = document.createElement('span');
+        ring.className = 'lg-thumb-ring';
+        ring.setAttribute('aria-hidden', 'true');
+        ring.style.height = this.settings.thumbHeight;
+        this.ringParts = [
+            'lg-thumb-ring-cap',
+            'lg-thumb-ring-rail',
+            'lg-thumb-ring-cap',
+        ].map((className) => {
+            const part = document.createElement('i');
+            part.className = className;
+            ring.appendChild(part);
+            return part;
+        });
+        this.$lgThumb.append(ring);
+        this.ring = ring;
+        this.ringFollower = createFollower(MOTION_SPRINGS.snap);
+        this.paintRing(this.ringX(this.core.index), 0);
+    }
+
+    /** The left edge, px within the strip, of the thumb at a fractional index. */
+    private ringX(position: number): number {
+        return getThumbLeft(
+            position,
+            this.settings.thumbWidth,
+            this.settings.thumbMargin,
+            this.thumbTotalWidth,
+            this.isRtl() ? 'rtl' : 'ltr',
+        );
+    }
+
+    private paintRing(x: number, velocity: number): void {
+        if (!this.ring) {
+            return;
+        }
+        // Inline transforms on the parts: a browser applies these every
+        // frame, where a stylesheet transform derived from a custom
+        // property was held on a stale frame by Safari on iOS.
+        const parts = getRingParts(
+            getRingFrame(x, velocity, this.settings.thumbWidth),
+        );
+        const [lead, rail, trail] = this.ringParts;
+        lead!.style.transform = parts.lead;
+        rail!.style.transform = parts.body;
+        trail!.style.transform = parts.trail;
+    }
+
+    /**
+     * Send the ring to a thumb: at once (a drag, a scrub, reduced
+     * motion) or on the snap spring, which keeps its velocity when
+     * retargeted mid-glide.
+     */
+    private moveRing(position: number, how: 'jump' | 'glide'): void {
+        const follower = this.ringFollower;
+        if (!follower) {
+            return;
+        }
+        const x = this.ringX(position);
+        if (how === 'jump' || this.core.settings.motion === 'reduced') {
+            this.stopRing();
+            follower.jump(x);
+            this.paintRing(x, 0);
+            return;
+        }
+        follower.retarget(x);
+        if (!this.ringFrame) {
+            this.ringLastTime = 0;
+            this.ringFrame = requestAnimationFrame(() => this.stepRing());
+        }
+    }
+
+    private stepRing(): void {
+        const follower = this.ringFollower;
+        if (!follower) {
+            this.ringFrame = 0;
+            return;
+        }
+        // Date.now over the rAF timestamp: the clock the spring runner
+        // steps on (and the one fake timers drive in tests). The first
+        // frame covers one typical frame; a frame after a stall covers
+        // the time that passed, up to the snap spring's own settle, so
+        // the ring lands where the slides already are instead of
+        // replaying the pause. The motion lab's time scale stretches
+        // the step.
+        const now = Date.now();
+        const dt =
+            (this.ringLastTime
+                ? Math.min(
+                      FOLLOWER_MAX_STEP_MS,
+                      Math.max(0, now - this.ringLastTime),
+                  )
+                : 16) * getMotionTimeScale();
+        this.ringLastTime = now;
+        const settled = follower.step(dt);
+        this.paintRing(follower.state.position, follower.state.velocity);
+        this.ringFrame = settled
+            ? 0
+            : requestAnimationFrame(() => this.stepRing());
+    }
+
+    private stopRing(): void {
+        if (this.ringFrame) {
+            cancelAnimationFrame(this.ringFrame);
+            this.ringFrame = 0;
+        }
+    }
+
+    /** The navigation's travel: the ring reads the fractional position. */
+    private onTravel(travel: IndicatorTravel): void {
+        const position = getIndicatorPosition(
+            travel,
+            this.core.settings.motion,
+        );
+        this.moveRing(position, travel.phase === 'drag' ? 'jump' : 'glide');
     }
 
     /**
@@ -543,10 +709,7 @@ export default class Thumbnail {
             this.thumbClickable = true;
             this.endScrub();
             this.liveTranslateX = this.translateX;
-            this.$lgThumb.css(
-                'transition-duration',
-                this.core.settings.speed + 'ms',
-            );
+            this.setStripTransition(false);
             this.setTranslate(this.translateX);
             return thumbDragUtils;
         }
@@ -575,7 +738,14 @@ export default class Thumbnail {
             this.renderThumbItems(this.core.index, { from, to: target });
         }
         this.cancelThumbSpring = runSprings(
-            [{ from, velocity: translateVelocity, target }],
+            [
+                {
+                    ...MOTION_SPRINGS.glide,
+                    from,
+                    velocity: translateVelocity,
+                    target,
+                },
+            ],
             ([value]) => {
                 this.liveTranslateX = value!;
                 this.setTranslate(value!);
@@ -589,10 +759,7 @@ export default class Thumbnail {
                 this.cancelThumbSpring = undefined;
                 this.translateX = target;
                 this.endScrub();
-                this.$lgThumb.css(
-                    'transition-duration',
-                    this.core.settings.speed + 'ms',
-                );
+                this.setStripTransition(false);
                 if (this.isThumbWindowed()) {
                     this.renderThumbItems();
                 }
@@ -772,6 +939,11 @@ export default class Thumbnail {
 
     destroy(): void {
         this.endScrub();
+        this.stopRing();
+        if (this.unwatchPosition) {
+            this.unwatchPosition();
+            this.unwatchPosition = undefined;
+        }
         if (this.cancelThumbSpring) {
             this.cancelThumbSpring();
             this.cancelThumbSpring = undefined;

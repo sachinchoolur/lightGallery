@@ -25,12 +25,16 @@ export interface ThumbnailsSettings {
     alignThumbnails: 'left' | 'middle' | 'right';
 
     /**
-     * Width of each thumbnail.
+     * Width of each thumbnail, px.
+     * @description 100 by default; 60 on mobile devices through the
+     * default `mobileSettings`.
      */
     thumbWidth: number;
 
     /**
-     * Height of each thumbnail.
+     * Height of each thumbnail, a CSS length.
+     * @description '80px' by default; '48px' on mobile devices through
+     * the default `mobileSettings`.
      */
     thumbHeight: string;
 

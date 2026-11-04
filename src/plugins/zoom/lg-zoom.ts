@@ -1,20 +1,41 @@
 import {
+    MOTION_SPRINGS,
+    SCALE_REST,
     SPRING_BOUNCE_DAMPING,
     clampPanToStage,
     fitImageSize,
     getActualSizeScale as getNaturalSizeScale,
     getActualSizeWidth,
     getPanBounds,
-    getPinchPan,
+    getRubberBand,
+    rubberBandPanToStage,
+    getPointZoomPan,
+    getPointerAngle,
     getRotatedVisualSize,
+    getRotatedVisualSizeFor,
     getPinchScale,
+    getTwistDelta,
+    getTwoFingerPan,
+    moveTwist,
+    startTwist,
+    getZoomStateAt,
+    getZoomToggleTracks,
     shouldCloseOnPinch,
     getPointerDistance,
     getWindowedVelocity,
     project,
     pushVelocitySample,
+    completesDoubleTap,
+    isDoubleTap,
+    tapHasMoved,
+    type TapRecord,
+    type FlightTrack,
+    type RotateGesture,
+    type TwistState,
     type Velocity,
     type VelocitySample,
+    type ZoomPose,
+    type ZoomVelocity,
     zoomDefaultIcons,
 } from '@lightgallery/headless';
 
@@ -46,7 +67,49 @@ interface PossibleCords {
     maxY: number;
 }
 
-const ZOOM_TRANSITION_DURATION = 500;
+/**
+ * How far a finger travels on a zoomed photo before it is a pan, px.
+ * The origin is re-based by this much when it locks, so the photo never
+ * jumps the slop in one frame.
+ */
+const ZOOM_SWIPE_SLOP = 15;
+
+/**
+ * How far two fingers' spread changes before it is a pinch, px. The
+ * start spread and midpoint are re-based when it locks.
+ */
+const PINCH_SLOP = 5;
+
+const clampSlop = (delta: number): number =>
+    Math.sign(delta) * Math.min(Math.abs(delta), ZOOM_SWIPE_SLOP);
+
+/** A toggle's destination: where it lands, and whether the natural-px swap follows. */
+interface ZoomToggle {
+    target: ZoomPose;
+    swap: boolean;
+}
+
+/**
+ * Write a pose: the image scales (and the dummy image, while an origin
+ * open still shows it), the wrap pans.
+ */
+function writeZoomPose(
+    wrap: HTMLElement | undefined,
+    image: HTMLElement | undefined,
+    dummy: HTMLElement | undefined,
+    pose: ZoomPose,
+): void {
+    const scale = `scale3d(${pose.scale}, ${pose.scale}, 1)`;
+    if (image) {
+        image.style.transform = scale;
+    }
+    if (dummy) {
+        dummy.style.transform = scale;
+    }
+    if (wrap) {
+        wrap.style.transform = `translate3d(${pose.x}px, ${pose.y}px, 0)`;
+    }
+}
 
 export default class Zoom {
     private core: LightGallery;
@@ -54,8 +117,9 @@ export default class Zoom {
     private $LG!: LgQuery;
     private imageReset!: number | boolean;
     zoomableTimeout: any;
+    /** The slide the zoom shown belongs to (a pinch's, a toggle's), -1 at fit. */
+    private zoomIndex = -1;
     positionChanged!: boolean;
-    zoomInProgress!: boolean;
     pageX!: number;
     pageY!: number;
     scale!: number;
@@ -65,7 +129,24 @@ export default class Zoom {
     top!: number;
     left!: number;
     scrollTop!: number;
-    private cancelZoomSpring?: () => void;
+    /**
+     * The spring in flight (a toggle, a release, a settle): its tracks,
+     * so whatever interrupts it reads the pose and velocity from the
+     * closed form and continues from there; its writer, bound to the
+     * slide it started on; and its cancel.
+     */
+    private run?: {
+        tracks: FlightTrack[];
+        write: (pose: ZoomPose) => void;
+        cancel: () => number;
+        toggle?: ZoomToggle;
+    };
+    /**
+     * A toggle a touch caught mid-flight: the finger holds the image
+     * where it is; a tap resumes the toggle, a drag or a pinch keeps
+     * the catch.
+     */
+    private caught?: ZoomToggle;
     constructor(instance: LightGallery, $LG: LgQuery) {
         // get lightGallery core plugin instance
         this.core = instance;
@@ -175,20 +256,16 @@ export default class Zoom {
                 allowY: false,
             };
         }
-        const $image = this.core
-            .getSlideItem(this.core.index)
-            .find('.lg-image')
-            .first()
-            .get();
+        const box = this.getImageBox();
 
         let height = 0;
         let width = 0;
-        const rect = $image.getBoundingClientRect();
+        const rect = box.rect;
         if (scale) {
             const visual = this.getVisualImageSize(
-                $image,
-                $image.offsetWidth,
-                $image.offsetHeight,
+                box.image,
+                box.width,
+                box.height,
             );
             height = visual.height * scale;
             width = visual.width * scale;
@@ -202,7 +279,7 @@ export default class Zoom {
             // so a rect read races it, the fitted size scaled by the
             // live zoom is stable in every mode.
             const visual = this.getVisualImageSize(
-                $image,
+                box.image,
                 this.core.currentImageSize.width,
                 this.core.currentImageSize.height,
             );
@@ -225,16 +302,22 @@ export default class Zoom {
     }
 
     /**
-     * @desc Image zoom
-     * Translate the wrap and scale the image to get better user experience
+     * @desc Image zoom: the target scale and the pan that keeps the
+     * anchor point (the tap, or the stage centre) where it is, then the
+     * springs that take the image there.
      *
-     * @param {String} scale - Zoom decrement/increment value
+     * @param scale - The scale to land on
+     * @param scaleDiff - Its difference from the scale shown
+     * @param reposition - Clamp the pan into the stage bounds
+     * @param resetToMax - Swap the image to its natural pixels at rest
+     * @param velocity - The velocity of a spring the toggle interrupted
      */
     zoomImage(
         scale: number,
         scaleDiff: number,
         reposition: boolean,
         resetToMax: boolean,
+        velocity?: ZoomVelocity,
     ): void {
         if (!this.containerRect || Math.abs(scaleDiff) <= 0) return;
 
@@ -253,12 +336,12 @@ export default class Zoom {
         }
 
         if (this.positionChanged) {
-            // A rotate asks for a fresh origin, and the previous scale is
-            // 0 on the first step out of 1: dividing by it handed pageX
+            // A gesture or a rotate asks for a fresh origin, derived from
+            // the pan at the scale shown. A scale of 0 would hand pageX
             // and pageY NaN, which voids the transform string outright,
             // so the pan silently stopped tracking until something else
             // reset it. No previous scale means no previous offset.
-            const previousScale = this.scale - scaleDiff;
+            const previousScale = this.scale;
             originalX = previousScale ? this.left / previousScale : 0;
             originalY = previousScale ? this.top / previousScale : 0;
             this.pageX = offsetX - originalX;
@@ -301,18 +384,149 @@ export default class Zoom {
             y = clamped.y;
         }
 
-        this.setZoomStyles({
-            x: x,
-            y: y,
-            scale,
-        });
+        this.zoomTo({ scale, x, y }, resetToMax, velocity);
+    }
 
-        this.left = x;
-        this.top = y;
+    /** The pose the image shows: the live scale and pan. */
+    private getPose(): ZoomPose {
+        return { scale: this.scale, x: this.left, y: this.top };
+    }
 
-        if (resetToMax) {
-            this.setZoomImageSize();
+    /** Whether the current slide's real image is in the DOM. */
+    private hasImage(): boolean {
+        return !!this.core
+            .getSlideItem(this.core.index)
+            .find('.lg-image')
+            .first()
+            .get();
+    }
+
+    /**
+     * The photo's box: the image and its layout size and rect. While
+     * the first slide's dummy stands in (the real image lands with the
+     * flight and has no layout until it loads), the dummy's size and
+     * rect, the fitted box the image takes on load, so a pinch or a
+     * tap before the load clamps against the photo the user sees.
+     */
+    private getImageBox(): {
+        image: HTMLElement;
+        width: number;
+        height: number;
+        rect: DOMRect;
+    } {
+        const $item = this.core.getSlideItem(this.core.index);
+        const image = $item.find('.lg-image').first().get() as HTMLElement;
+        const dummy = image.offsetWidth
+            ? undefined
+            : ($item.find('.lg-dummy-img').first().get() as
+                  | HTMLElement
+                  | undefined);
+        const box = dummy ?? image;
+        return {
+            image,
+            width: box.offsetWidth,
+            height: box.offsetHeight,
+            rect: box.getBoundingClientRect(),
+        };
+    }
+
+    /**
+     * Take the image to `target` on springs from the pose it shows (a
+     * toggle: a double tap, a double click, the zoom buttons, actual
+     * size), continuing with `velocity` when the toggle interrupted a
+     * running spring. At rest a zoom back to fit strips the zoom styles
+     * and a zoom that reaches actual size swaps the image to its natural
+     * pixels. With motion reduced the target is written at once.
+     */
+    private zoomTo(
+        target: ZoomPose,
+        swap: boolean,
+        velocity?: ZoomVelocity,
+    ): void {
+        const land = () => {
+            if (target.scale <= 1) {
+                this.resetZoom();
+            } else if (swap) {
+                this.setZoomImageSize();
+            }
+        };
+        if (this.core.settings.motion === 'reduced') {
+            this.stopZoomSpring();
+            this.caught = undefined;
+            this.left = target.x;
+            this.top = target.y;
+            this.setZoomStyles(target);
+            land();
+            return;
         }
+        this.runZoom(
+            getZoomToggleTracks(this.getPose(), target, velocity),
+            land,
+            {
+                target,
+                swap,
+            },
+        );
+    }
+
+    /**
+     * Run springs on scale, x and y (in that order) for the current
+     * slide, the wrap and the image handed to the compositor. One run
+     * at a time: a new one stops the one in flight.
+     */
+    private runZoom(
+        tracks: FlightTrack[],
+        onDone: () => void,
+        toggle?: ZoomToggle,
+    ): void {
+        this.stopZoomSpring();
+        this.caught = undefined;
+        const $item = this.core.getSlideItem(this.core.index);
+        const wrap = $item.find('.lg-img-wrap').first().get() as
+            | HTMLElement
+            | undefined;
+        const image = $item.find('.lg-image').first().get() as
+            | HTMLElement
+            | undefined;
+        const dummy = this.core.outer
+            .find('.lg-current .lg-dummy-img')
+            .first()
+            .get() as HTMLElement | undefined;
+        const write = (pose: ZoomPose) => {
+            this.scale = pose.scale;
+            this.left = pose.x;
+            this.top = pose.y;
+            writeZoomPose(wrap, image, dummy, pose);
+        };
+        // The first frame is the pose shown, written at once.
+        write({
+            scale: tracks[0]!.from,
+            x: tracks[1]!.from,
+            y: tracks[2]!.from,
+        });
+        const run = { tracks, write, cancel: () => 0, toggle };
+        run.cancel = runSprings(
+            tracks,
+            ([scale, x, y]) => write({ scale: scale!, x: x!, y: y! }),
+            () => {
+                if (this.run === run) {
+                    this.run = undefined;
+                }
+                onDone();
+            },
+            {
+                elements: [wrap, image, dummy],
+                // The compositor plays the frames; the state follows them
+                // so a reader mid-run (a tap's settle, a gesture start)
+                // sees where the image is, not where the run began.
+                onTick: ([scale, x, y]) => {
+                    this.scale = scale!;
+                    this.left = x!;
+                    this.top = y!;
+                },
+            },
+        );
+        this.run = run;
     }
 
     resetImageTranslate(index: number): void {
@@ -331,18 +545,18 @@ export default class Zoom {
         }, 10);
     }
 
-    setZoomImageSize(delay: number = ZOOM_TRANSITION_DURATION): void {
+    setZoomImageSize(delay = 0): void {
         const $image = this.core
             .getSlideItem(this.core.index)
             .find('.lg-image')
             .first();
 
-        // The natural-px swap must wait out the running zoom animation
-        // (button bounce or gesture settle), firing mid-flight cuts it.
-        // Both timers also stand down if a NEW gesture grabbed the image
-        // meanwhile: swapping to natural px (and the reset-transition
-        // !important rules) mid-pinch freezes the visible zoom and
-        // corrupts the release clamp's layout measurements.
+        // The natural-px swap runs once the zoom springs rest (every
+        // caller lands first). Both timers stand down if a NEW gesture
+        // grabbed the image meanwhile: swapping to natural px (and the
+        // reset-transition !important rules) mid-pinch freezes the
+        // visible zoom and corrupts the release clamp's layout
+        // measurements.
         setTimeout(() => {
             if (this.core.touchAction) {
                 return;
@@ -404,31 +618,16 @@ export default class Zoom {
      * @param {style} X,Y and scale
      */
     setZoomStyles(style: { x: number; y: number; scale: number }): void {
-        const $imageWrap = this.core
-            .getSlideItem(this.core.index)
-            .find('.lg-img-wrap')
-            .first();
-        const $image = this.core
-            .getSlideItem(this.core.index)
-            .find('.lg-image')
-            .first();
-        const $dummyImage = this.core.outer
-            .find('.lg-current .lg-dummy-img')
-            .first();
+        const $item = this.core.getSlideItem(this.core.index);
         this.scale = style.scale;
-        $image.css(
-            'transform',
-            'scale3d(' + style.scale + ', ' + style.scale + ', 1)',
+        writeZoomPose(
+            $item.find('.lg-img-wrap').first().get() as HTMLElement | undefined,
+            $item.find('.lg-image').first().get() as HTMLElement | undefined,
+            this.core.outer.find('.lg-current .lg-dummy-img').first().get() as
+                | HTMLElement
+                | undefined,
+            style,
         );
-
-        $dummyImage.css(
-            'transform',
-            'scale3d(' + style.scale + ', ' + style.scale + ', 1)',
-        );
-
-        const transform =
-            'translate3d(' + style.x + 'px, ' + style.y + 'px, 0)';
-        $imageWrap.css('transform', transform);
     }
 
     /**
@@ -436,38 +635,34 @@ export default class Zoom {
      * @param event - event will be available only if the function is called on clicking/taping the imags
      */
     setActualSize(index: number, event?: ZoomTouchEvent): void {
-        if (this.zoomInProgress) {
+        const currentItem = this.core.galleryItems[this.core.index];
+        // Allow zoom only on image
+        // The photo lands with the first slide's flight: until then there
+        // is nothing to zoom; from then on the toggle works, loaded or
+        // not (the dummy standing in is scaled along).
+        if (!currentItem.src || !this.hasImage()) {
             return;
         }
-        this.zoomInProgress = true;
-        const currentItem = this.core.galleryItems[this.core.index];
+        // A spring in flight (a settle, a release, another toggle) hands
+        // its pose and velocity on: the toggle continues the motion.
+        const velocity = this.stopZoomSpring();
+        // The second tap also started a pan session (the swipe handler
+        // runs first on a zoomed photo); the double tap is the gesture,
+        // so that session ends here: its move and release must not
+        // write over the toggle or settle it mid-flight.
+        if (this.core.touchAction === 'zoomSwipe') {
+            this.core.touchAction = undefined;
+        }
         this.resetImageTranslate(index);
-        setTimeout(() => {
-            // Allow zoom only on image
-            if (
-                !currentItem.src ||
-                this.core.outer.hasClass('lg-first-slide-loading')
-            ) {
-                return;
-            }
-            const scale = this.getCurrentImageActualSizeScale();
-            const prevScale = this.scale;
-            if (this.core.outer.hasClass('lg-zoomed')) {
-                this.scale = 1;
-            } else {
-                this.scale = this.getScale(scale);
-            }
-            this.setPageCords(event);
+        const scale = this.getCurrentImageActualSizeScale();
+        const target = this.core.outer.hasClass('lg-zoomed')
+            ? 1
+            : this.getScale(scale);
+        this.setPageCords(event);
 
-            this.beginZoom(this.scale);
-            this.zoomImage(this.scale, this.scale - prevScale, true, true);
-        }, 50);
-        setTimeout(() => {
-            this.core.outer.removeClass('lg-grabbing').addClass('lg-grab');
-        }, 60);
-        setTimeout(() => {
-            this.zoomInProgress = false;
-        }, ZOOM_TRANSITION_DURATION + 110);
+        this.beginZoom(target);
+        this.zoomImage(target, target - this.scale, true, true, velocity);
+        this.core.outer.removeClass('lg-grabbing').addClass('lg-grab');
     }
 
     getNaturalWidth(index: number): number {
@@ -575,14 +770,24 @@ export default class Zoom {
             .addClass(this.settings.actualSizeIcons.zoomOut);
     }
 
-    // If true, zoomed - in else zoomed out
+    /**
+     * The state a toggle lands in, set as it starts: the chrome, the
+     * swipe and the actual-size button follow at once while the springs
+     * run. A zoom back to fit strips its styles when the springs rest
+     * (`resetZoom`), not here. Returns whether the toggle zooms in.
+     */
     beginZoom(scale: number): boolean {
         this.core.outer.removeClass('lg-zoom-drag-transition lg-zoom-dragging');
         if (scale > 1) {
+            this.zoomIndex = this.core.index;
             this.core.outer.addClass('lg-zoomed');
             this.manageActualPixelClassNames();
         } else {
-            this.resetZoom();
+            this.core.outer.removeClass('lg-zoomed');
+            this.core
+                .getElementById('lg-actual-size')
+                .removeClass(this.settings.actualSizeIcons.zoomOut)
+                .addClass(this.settings.actualSizeIcons.zoomIn);
         }
         return scale > 1;
     }
@@ -605,7 +810,14 @@ export default class Zoom {
         this.buildTemplates();
         this.enableZoomOnSlideItemLoad();
 
-        let tapped: ReturnType<typeof setTimeout> | null = null;
+        // The double tap, as the platform's own: the touch before was a
+        // tap (it lifted without travelling), the next lands near it
+        // soon after, and the toggle fires when that one lifts still. A
+        // second touch that travels is a pan from its first move. So a
+        // quick second pan, a tap that stops a glide and the pan after
+        // it, or two flicks in a row never toggle the zoom.
+        let tap: TapRecord | undefined;
+        let second: TapRecord | undefined;
 
         this.core.outer.on('dblclick.lg', (event) => {
             if (!this.$LG(event.target).hasClass('lg-image')) {
@@ -616,23 +828,77 @@ export default class Zoom {
 
         this.core.outer.on('touchstart.lg', (event) => {
             const $target = this.$LG(event.target);
-            if (event.touches.length === 1 && $target.hasClass('lg-image')) {
-                if (!tapped) {
-                    tapped = setTimeout(() => {
-                        tapped = null;
-                    }, 300);
-                } else {
-                    clearTimeout(tapped);
-                    tapped = null;
-                    event.preventDefault();
-                    this.setActualSize(this.core.index, event);
-                }
+            if (event.touches.length !== 1 || !$target.hasClass('lg-image')) {
+                tap = undefined;
+                second = undefined;
+                return;
             }
+            const point = {
+                x: event.touches[0].pageX,
+                y: event.touches[0].pageY,
+                t: Date.now(),
+                moved: false,
+                lifted: false,
+            };
+            if (isDoubleTap(tap, point)) {
+                tap = undefined;
+                second = point;
+                // Without this the browser synthesizes click + dblclick
+                // after the double tap, and the dblclick toggles
+                // straight back.
+                event.preventDefault();
+                return;
+            }
+            second = undefined;
+            tap = point;
+        });
+
+        this.core.outer.on('touchmove.lg', (event) => {
+            if (event.touches.length !== 1) {
+                return;
+            }
+            const { pageX, pageY } = event.touches[0];
+            if (tap && !tap.moved && tapHasMoved(tap, pageX, pageY)) {
+                tap.moved = true;
+            }
+            if (second && tapHasMoved(second, pageX, pageY)) {
+                // A pan, not a tap.
+                second = undefined;
+            }
+        });
+
+        this.core.outer.on('touchend.lg', () => {
+            if (second) {
+                const done = second;
+                second = undefined;
+                if (completesDoubleTap(done, Date.now())) {
+                    this.setActualSize(this.core.index, {
+                        pageX: done.x,
+                        pageY: done.y,
+                        touches: [],
+                    });
+                }
+                return;
+            }
+            if (tap) {
+                tap.lifted = true;
+            }
+        });
+
+        this.core.outer.on('touchcancel.lg', () => {
+            // A touch the system took was no tap.
+            tap = undefined;
+            second = undefined;
         });
 
         this.core.LGel.on(
             `${lGEvents.containerResize}.zoom ${lGEvents.rotateRight}.zoom ${lGEvents.rotateLeft}.zoom ${lGEvents.flipHorizontal}.zoom ${lGEvents.flipVertical}.zoom`,
-            () => {
+            (event: CustomEvent) => {
+                // A twist's turn: its release already projected the pan
+                // through the pose the turn settles on.
+                if (event.detail?.gesture) {
+                    return;
+                }
                 if (
                     !this.core.lgOpened ||
                     !this.isImageSlide(this.core.index) ||
@@ -643,7 +909,12 @@ export default class Zoom {
                 // A release spring runs with touchAction unset, left
                 // running it would overwrite the reset below from its
                 // next frame and finish at the OLD layout's clamp target.
+                // A caught toggle aimed at the old layout, so it is
+                // dropped; a toggle in flight goes on to its scale from
+                // the centre, the pan it aimed at being stale too.
+                const toggle = this.run?.toggle;
                 this.stopZoomSpring();
+                this.caught = undefined;
                 const _LGel = this.core
                     .getSlideItem(this.core.index)
                     .find('.lg-img-wrap')
@@ -653,6 +924,12 @@ export default class Zoom {
                 this.setZoomEssentials();
                 this.setZoomSwipeStyles(_LGel, { x: 0, y: 0 });
                 this.positionChanged = true;
+                if (toggle) {
+                    this.zoomTo(
+                        { scale: toggle.target.scale, x: 0, y: 0 },
+                        toggle.swap,
+                    );
+                }
             },
         );
         // Update zoom on resize and orientationchange
@@ -667,25 +944,23 @@ export default class Zoom {
                 return;
             }
 
-            let timeout = 0;
+            const velocity = this.stopZoomSpring();
             if (this.imageReset) {
                 this.resetImageTranslate(this.core.index);
-                timeout = 50;
             }
-            setTimeout(() => {
-                let scale = this.scale - this.settings.scale;
+            let scale = this.scale - this.settings.scale;
 
-                if (scale < 1) {
-                    scale = 1;
-                }
-                this.beginZoom(scale);
-                this.zoomImage(
-                    scale,
-                    -this.settings.scale,
-                    true,
-                    !this.settings.infiniteZoom,
-                );
-            }, timeout);
+            if (scale < 1) {
+                scale = 1;
+            }
+            this.beginZoom(scale);
+            this.zoomImage(
+                scale,
+                -this.settings.scale,
+                true,
+                !this.settings.infiniteZoom,
+                velocity,
+            );
         });
 
         this.core.getElementById('lg-zoom-in').on('click.lg', () => {
@@ -713,10 +988,25 @@ export default class Zoom {
         this.core.LGel.on(
             `${lGEvents.afterSlide}.zoom`,
             (event: CustomEvent) => {
-                const { prevIndex } = event.detail;
+                const { prevIndex, index } = event.detail;
+                // A pinch (or a toggle) during the flight zoomed the slide
+                // the flight was landing on: that zoom stays, only the
+                // slide left behind is stripped. Otherwise the zoom ends
+                // with the slide it was on, as always.
+                if (
+                    index !== prevIndex &&
+                    this.zoomIndex === index &&
+                    (this.scale !== 1 ||
+                        !!this.run ||
+                        this.core.touchAction === 'pinch')
+                ) {
+                    this.stripZoomStyles(prevIndex);
+                    this.resetImageTranslate(prevIndex);
+                    this.setZoomEssentials();
+                    return;
+                }
                 this.scale = 1;
                 this.positionChanged = false;
-                this.zoomInProgress = false;
                 this.resetZoom(prevIndex);
                 this.resetImageTranslate(prevIndex);
                 if (this.isImageSlide(this.core.index)) {
@@ -735,7 +1025,6 @@ export default class Zoom {
         // Store the zoomable timeout value just to clear it while closing
         this.zoomableTimeout = false;
         this.positionChanged = false;
-        this.zoomInProgress = false;
     }
 
     zoomIn(): void {
@@ -744,6 +1033,7 @@ export default class Zoom {
             return;
         }
 
+        const velocity = this.stopZoomSpring();
         let scale = this.scale + this.settings.scale;
 
         if (!this.settings.infiniteZoom) {
@@ -755,36 +1045,54 @@ export default class Zoom {
             Math.min(this.settings.scale, scale - this.scale),
             true,
             !this.settings.infiniteZoom,
+            velocity,
         );
     }
 
     // Reset zoom effect
     resetZoom(index?: number): void {
         this.stopZoomSpring();
+        this.caught = undefined;
         this.core.outer.removeClass('lg-zoomed lg-zoom-drag-transition');
         const $actualSize = this.core.getElementById('lg-actual-size');
-        const $item = this.core.getSlideItem(
-            index !== undefined ? index : this.core.index,
-        );
         $actualSize
             .removeClass(this.settings.actualSizeIcons.zoomOut)
             .addClass(this.settings.actualSizeIcons.zoomIn);
-        $item.find('.lg-img-wrap').first().removeAttr('style');
-        $item.find('.lg-image').first().removeAttr('style');
+        this.stripZoomStyles(index !== undefined ? index : this.core.index);
         this.scale = 1;
         this.left = 0;
         this.top = 0;
+        this.zoomIndex = -1;
 
         // Reset pagx pagy values to center
         this.setPageCords();
     }
 
-    /** Stop a running release spring; state stays at its live values. */
-    stopZoomSpring(): void {
-        if (this.cancelZoomSpring) {
-            this.cancelZoomSpring();
-            this.cancelZoomSpring = undefined;
+    /** Strip the zoom's inline styles (the wrap's pan, the image's scale) off a slide. */
+    private stripZoomStyles(index: number): void {
+        const $item = this.core.getSlideItem(index);
+        $item.find('.lg-img-wrap').first().removeAttr('style');
+        $item.find('.lg-image').first().removeAttr('style');
+    }
+
+    /**
+     * Stop a running spring; the image and the state hold the pose it
+     * had reached. Returns the velocity there (nothing without a run),
+     * so a toggle that interrupts the spring continues the motion. A
+     * toggle stopped this way is kept as caught: a tap resumes it.
+     */
+    stopZoomSpring(): ZoomVelocity | undefined {
+        const run = this.run;
+        if (!run) {
+            return undefined;
         }
+        this.run = undefined;
+        const elapsed = run.cancel();
+        // The cancel wrote the sampled frame; the closed form is exact.
+        const state = getZoomStateAt(run.tracks, elapsed);
+        run.write(state.pose);
+        this.caught = run.toggle;
+        return state.velocity;
     }
 
     /**
@@ -796,6 +1104,19 @@ export default class Zoom {
      * when already in bounds (the common tap).
      */
     settleIntoBounds(): void {
+        // A toggle the touch caught mid-flight resumes from where the
+        // finger held it, toward the target it had.
+        const caught = this.caught;
+        if (caught) {
+            this.caught = undefined;
+            this.zoomTo(caught.target, caught.swap);
+            return;
+        }
+        // A toggle in flight lands inside the bounds by itself (its
+        // target is clamped); settling it here would strand it between.
+        if (this.run?.toggle) {
+            return;
+        }
         // Absolute bounds from the transform-inclusive rendered size
         // (position-independent, the interrupted position may be far
         // out of bounds). Per axis the LEGAL ANCHOR range is
@@ -805,12 +1126,7 @@ export default class Zoom {
         // visible, and a plain tap must not recenter it. Only the
         // overflowing-Y floor is stage-aware (vacated strip).
         this.setZoomEssentials();
-        const rect = this.core
-            .getSlideItem(this.core.index)
-            .find('.lg-image')
-            .first()
-            .get()
-            .getBoundingClientRect();
+        const rect = this.getImageBox().rect;
         // The interrupted spring may also have been mid-SCALE (a pinch
         // release gliding into [1, actual size]); a stranded scale would
         // skip the actual-size machinery its completion owns. Project
@@ -842,20 +1158,29 @@ export default class Zoom {
             return;
         }
         this.core.outer.addClass('lg-zoom-drag-transition lg-zoom-dragging');
-        this.stopZoomSpring();
-        this.cancelZoomSpring = runSprings(
+        this.runZoom(
             [
-                { from: this.scale, velocity: 0, target: targetScale },
-                { from: this.left, velocity: 0, target: targetX },
-                { from: this.top, velocity: 0, target: targetY },
+                {
+                    ...MOTION_SPRINGS.glide,
+                    ...SCALE_REST,
+                    from: this.scale,
+                    velocity: 0,
+                    target: targetScale,
+                },
+                {
+                    ...MOTION_SPRINGS.glide,
+                    from: this.left,
+                    velocity: 0,
+                    target: targetX,
+                },
+                {
+                    ...MOTION_SPRINGS.glide,
+                    from: this.top,
+                    velocity: 0,
+                    target: targetY,
+                },
             ],
-            ([scale, x, y]) => {
-                this.left = x!;
-                this.top = y!;
-                this.setZoomStyles({ x: x!, y: y!, scale: scale! });
-            },
             () => {
-                this.cancelZoomSpring = undefined;
                 this.core.outer.removeClass(
                     'lg-zoom-dragging lg-zoom-drag-transition',
                 );
@@ -864,7 +1189,7 @@ export default class Zoom {
                     targetScale > 1 &&
                     targetScale >= Math.max(actualSizeScale, 1)
                 ) {
-                    this.setZoomImageSize(0);
+                    this.setZoomImageSize();
                 }
             },
         );
@@ -872,6 +1197,14 @@ export default class Zoom {
 
     getTouchDistance(e: TouchEvent): number {
         return getPointerDistance(
+            { x: e.touches[0].pageX, y: e.touches[0].pageY },
+            { x: e.touches[1].pageX, y: e.touches[1].pageY },
+        );
+    }
+
+    /** The finger line's angle, degrees, clockwise on screen. */
+    getTouchAngle(e: TouchEvent): number {
+        return getPointerAngle(
             { x: e.touches[0].pageX, y: e.touches[0].pageY },
             { x: e.touches[1].pageX, y: e.touches[1].pageY },
         );
@@ -916,17 +1249,14 @@ export default class Zoom {
         return getRotatedVisualSize(width, height, rotateWrap?.style.transform);
     }
 
-    clampPinchPan(pan: Coords, scale: number): Coords {
-        const $image = this.core
-            .getSlideItem(this.core.index)
-            .find('.lg-image')
-            .first()
-            .get();
-        const visual = this.getVisualImageSize(
-            $image,
-            $image.offsetWidth,
-            $image.offsetHeight,
-        );
+    clampPinchPan(
+        pan: Coords,
+        scale: number,
+        visual?: { width: number; height: number },
+    ): Coords {
+        const box = this.getImageBox();
+        visual =
+            visual ?? this.getVisualImageSize(box.image, box.width, box.height);
         const bounds = getPanBounds(
             visual.width,
             visual.height,
@@ -956,17 +1286,50 @@ export default class Zoom {
         // release springs inherit the midpoint's momentum.
         let lastMid: Coords = { x: 0, y: 0 };
         let midSamples: VelocitySample[] = [];
+        // The photo's visual size at the start, for the edge wall the
+        // live pan meets: the bounds at each frame's scale come from it
+        // without a layout read.
+        let startVisual = { width: 0, height: 0 };
+        // The twist, when the rotate plugin offers one: the finger
+        // line's angle through its lock, and its velocity samples
+        // (degrees on x).
+        let gesture: RotateGesture | undefined;
+        let gestureStart = { angle: 0, fit: 1 };
+        let twist: TwistState | undefined;
+        let angleSamples: VelocitySample[] = [];
+        let wasTwisted = false;
+        // Whether the shrink under fit was free when the twist locked:
+        // the twist disarms the close, but the band must not change
+        // under the fingers, or the photo would jump toward fit.
+        let freeUnderFitAtLock = false;
 
-        let $item = this.core.getSlideItem(this.core.index);
+        // The fingers may rest on the outgoing slide while a flight lands
+        // (the index has moved on at the midpoint): the pinch reads them
+        // anywhere on the stage, as the core's own swipe does.
+        const onStage = (target: EventTarget | null) =>
+            target instanceof Node && this.core.$inner.get().contains(target);
 
         this.core.outer.on('touchstart.lg', (e) => {
-            $item = this.core.getSlideItem(this.core.index);
             if (!this.isImageSlide(this.core.index)) {
                 return;
             }
             if (e.touches.length === 2) {
+                // Both fingers on the stage: with one on the toolbar or
+                // an arrow the move and end handlers (on the stage) never
+                // see it, and the pinch would stay armed, its touch
+                // state and its dragging class with it.
+                const fingerOnStage = (touch: Touch) =>
+                    onStage((touch.target as Node | null) ?? e.target);
+                if (
+                    !fingerOnStage(e.touches[0]) ||
+                    !fingerOnStage(e.touches[1])
+                ) {
+                    return;
+                }
                 e.preventDefault();
-                if (this.core.outer.hasClass('lg-first-slide-loading')) {
+                // The photo lands with the first slide's flight; the
+                // pinch waits for that, not for the load.
+                if (!this.hasImage()) {
                     return;
                 }
                 this.stopZoomSpring();
@@ -991,9 +1354,30 @@ export default class Zoom {
                 // fitted size cannot change mid-pinch (the resize recalc
                 // stands down while touchAction is set). Live frames
                 // must not pay a layout read.
+                // The rotate plugin's twist, when offered: its begin
+                // lands a turn in flight, so the snapshot measures the
+                // resting pose.
+                gesture = this.core.rotateGesture;
+                const resting = gesture?.begin(this.core.index);
+                if (resting) {
+                    gestureStart = resting;
+                } else {
+                    gesture = undefined;
+                }
+                const angle = this.getTouchAngle(e);
+                twist = startTwist(angle);
+                angleSamples = [{ x: angle, y: 0, t: Date.now() }];
+                wasTwisted = false;
                 startMaxScale = this.getCurrentImageActualSizeScale();
+                const box = this.getImageBox();
+                startVisual = this.getVisualImageSize(
+                    box.image,
+                    box.width,
+                    box.height,
+                );
 
                 this.core.touchAction = 'pinch';
+                this.zoomIndex = this.core.index;
 
                 startDist = this.getTouchDistance(e);
                 maxGestureScale = initScale;
@@ -1006,32 +1390,68 @@ export default class Zoom {
             if (
                 e.touches.length === 2 &&
                 this.core.touchAction === 'pinch' &&
-                (this.$LG(e.target).hasClass('lg-item') ||
-                    $item.get().contains(e.target))
+                onStage(e.target)
             ) {
                 e.preventDefault();
                 const endDist = this.getTouchDistance(e);
 
                 const distance = startDist - endDist;
-                if (!pinchStarted && Math.abs(distance) > 5) {
+                if (twist) {
+                    twist = moveTwist(twist, this.getTouchAngle(e));
+                    angleSamples = pushVelocitySample(angleSamples, {
+                        x: twist.last,
+                        y: 0,
+                        t: Date.now(),
+                    });
+                }
+                // A twist past its lock is a gesture too, with or
+                // without a change of spread.
+                const twisted = !!gesture && !!twist && twist.locked;
+                // With pinch-to-close armed (setting on, closable,
+                // gesture never over fit) the under-fit squeeze is
+                // free, the shrink is the close affordance; otherwise
+                // it resists with friction.
+                const closeArmed =
+                    this.core.settings.pinchToClose &&
+                    this.core.settings.closable &&
+                    maxGestureScale <= 1;
+                if (twisted && !wasTwisted) {
+                    // The twist locks: the projection re-bases on the
+                    // pose shown, so the pan the twist frees continues
+                    // from the walled one instead of jumping to where
+                    // the free projection would have put it; and the
+                    // band under fit stays what it was.
+                    wasTwisted = true;
+                    freeUnderFitAtLock = closeArmed;
+                    startDist = endDist;
+                    startMid = this.getPinchMidPoint(e);
+                    startPan = { x: this.left, y: this.top };
+                    initScale = this.scale;
+                }
+                if (
+                    !pinchStarted &&
+                    (Math.abs(distance) > PINCH_SLOP || twisted)
+                ) {
                     pinchStarted = true;
+                    // The pinch takes over from a caught toggle.
+                    this.caught = undefined;
+                    // Re-base at the lock: the scale leaves the start
+                    // scale from this spread and the pan from this
+                    // midpoint, instead of jumping the slop's worth of
+                    // ratio and travel in one frame.
+                    startDist = endDist;
+                    startMid = this.getPinchMidPoint(e);
                 }
                 if (pinchStarted) {
-                    // With pinch-to-close armed (setting on, closable,
-                    // gesture never over fit) the under-fit squeeze is
-                    // free, the shrink is the close affordance;
-                    // otherwise it resists with friction.
-                    const closeArmed =
-                        this.core.settings.pinchToClose &&
-                        this.core.settings.closable &&
-                        maxGestureScale <= 1;
+                    // A twist disarms the close (the release verdict),
+                    // but keeps the band under fit as it was at the lock.
                     const _scale = getPinchScale(
                         startDist,
                         endDist,
                         initScale,
                         startMaxScale,
                         this.settings.infiniteZoom,
-                        closeArmed,
+                        twisted ? freeUnderFitAtLock : closeArmed,
                     );
                     // 4-decimal precision: at 2 decimals a slow pinch
                     // quantizes into visible ~16px steps on a 1600px
@@ -1048,162 +1468,259 @@ export default class Zoom {
                         y: mid.y,
                         t: Date.now(),
                     });
-                    const pan = getPinchPan(
+                    // The twist turns the photo about the fingers: the
+                    // rotate plugin's wrapper takes the angle, the pan
+                    // keeps the image point between them.
+                    const delta = twisted ? getTwistDelta(twist!) : 0;
+                    if (twisted) {
+                        gesture!.move(delta);
+                    }
+                    const pan = getTwoFingerPan(
                         mid,
                         startMid,
                         startPan,
                         initScale,
                         scale,
+                        delta,
                     );
-                    // The pan stays FREE while the pinch is live, // iOS keeps the focal point glued under the fingers
-                    // with no bounds interference during the gesture
-                    // (live-clamping against scale-dependent bounds
-                    // reads as a drift wobble); the release spring
-                    // lands it inside the stage bounds.
-                    this.left = pan.x;
-                    this.top = pan.y;
-                    this.setZoomStyles({ x: pan.x, y: pan.y, scale });
+                    // Zoomed, the pan meets the edge wall live, the
+                    // bounds at this frame's scale from the start
+                    // snapshot: the fingers feel the stage's edge and the
+                    // release has little left to settle, instead of the
+                    // photo jumping into the bounds once they lift. Under
+                    // fit the pan stays free: the shrink follows the
+                    // fingers (the close affordance). A stage without a
+                    // size (hidden) has no wall. Nor has a twist: it turns
+                    // the photo about the fingers, and a wall built for
+                    // the unrotated box would pull it off them and jump
+                    // at fit; the release clamps into the settled pose.
+                    const shown =
+                        scale > 1 &&
+                        !twisted &&
+                        this.containerRect.width > 0 &&
+                        this.containerRect.height > 0
+                            ? rubberBandPanToStage(
+                                  pan,
+                                  getPanBounds(
+                                      startVisual.width,
+                                      startVisual.height,
+                                      this.containerRect.width,
+                                      this.containerRect.height,
+                                      scale,
+                                  ),
+                                  this.core.mediaContainerPosition.bottom,
+                                  this.containerRect.width,
+                                  this.containerRect.height,
+                              )
+                            : pan;
+                    this.left = shown.x;
+                    this.top = shown.y;
+                    this.setZoomStyles({ x: shown.x, y: shown.y, scale });
                     maxGestureScale = Math.max(maxGestureScale, scale);
                 }
             }
         });
 
-        this.core.$inner.on('touchend.lg', (e) => {
-            if (
-                this.core.touchAction === 'pinch' &&
-                (this.$LG(e.target).hasClass('lg-item') ||
-                    $item.get().contains(e.target))
-            ) {
-                pinchStarted = false;
-                startDist = 0;
-                if (
-                    shouldCloseOnPinch({
-                        scale: this.scale,
-                        maxGestureScale,
-                        pinchToClose: this.core.settings.pinchToClose,
-                        closable: this.core.settings.closable,
-                    })
-                ) {
-                    // Hand off from fit: the close pipeline strips zoom
-                    // styles synchronously (destroyModules → resetZoom),
-                    // so the close animation starts from the reset state.
-                    this.core.outer.removeClass('lg-zoom-dragging');
-                    this.resetZoom();
-                    this.core.closeGallery();
-                } else if (this.scale <= 1) {
-                    // The under-fit squeeze springs back to fit exactly
-                    // like the over-fit snap. lg-zoomed drops now (swipe
-                    // availability and chrome state flip at release);
-                    // the drag classes stay so per-frame styles apply
-                    // uncut, and resetZoom's style strip at settle lands
-                    // as a visual no-op (state is at scale 1 / pan 0).
-                    this.core.outer.removeClass('lg-zoomed');
-                    this.stopZoomSpring();
-                    this.cancelZoomSpring = runSprings(
-                        [
-                            { from: this.scale, velocity: 0, target: 1 },
-                            { from: this.left, velocity: 0, target: 0 },
-                            { from: this.top, velocity: 0, target: 0 },
-                        ],
-                        ([scale, x, y]) => {
-                            this.left = x!;
-                            this.top = y!;
-                            this.setZoomStyles({
-                                x: x!,
-                                y: y!,
-                                scale: scale!,
-                            });
-                        },
-                        () => {
-                            this.cancelZoomSpring = undefined;
-                            this.core.outer.removeClass('lg-zoom-dragging');
-                            this.resetZoom();
-                        },
-                    );
+        // The end of a pinch: a release (the midpoint's momentum carried,
+        // a squeeze under fit closing when armed) or a cancel (the system
+        // took the touches: no momentum, never a close).
+        const endPinch = (cancelled: boolean) => {
+            const locked = pinchStarted;
+            pinchStarted = false;
+            startDist = 0;
+            if (cancelled) {
+                midSamples = [];
+            }
+            // The twist settles first: the release math below projects
+            // the pan through the pose its turn lands on, with the
+            // quarter turn and the refit it brings.
+            const twisted = !!gesture && !!twist && twist.locked;
+            let settled: { angle: number; fit: number } | undefined;
+            if (gesture) {
+                if (cancelled || !locked) {
+                    gesture.cancel();
                 } else {
-                    // Snap into [1, actual size] and re-project the pan
-                    // through the same focal anchor, carried to the
-                    // midpoint's last position and projected along its
-                    // momentum, clamped into the exact bounds for the
-                    // landed scale. The gesture-start snapshot keeps the
-                    // cap identical to the live frames'. Velocity-seeded
-                    // springs animate the snap (bounce only where the
-                    // clamp cut the glide); transitions stand down until
-                    // they settle.
-                    const actualSizeScale = startMaxScale;
-                    const targetScale = Math.min(
-                        this.scale,
-                        Math.max(actualSizeScale, 1),
-                    );
-                    const midVelocity = getWindowedVelocity(
-                        midSamples,
-                        Date.now(),
-                    );
-                    const basePan = getPinchPan(
-                        lastMid,
-                        startMid,
-                        startPan,
-                        initScale,
-                        targetScale,
-                    );
-                    const glide = {
-                        x: basePan.x + project(midVelocity.x),
-                        y: basePan.y + project(midVelocity.y),
-                    };
-                    const pan = this.clampPinchPan(glide, targetScale);
-                    // Buttons re-derive their anchor from left/top.
-                    this.positionChanged = true;
-                    this.manageActualPixelClassNames();
-                    this.core.outer.addClass('lg-zoomed');
-
-                    this.stopZoomSpring();
-                    this.cancelZoomSpring = runSprings(
-                        [
-                            {
-                                from: this.scale,
-                                velocity: 0,
-                                target: targetScale,
-                            },
-                            {
-                                from: this.left,
-                                velocity: midVelocity.x,
-                                target: pan.x,
-                                dampingRatio:
-                                    pan.x !== glide.x
-                                        ? SPRING_BOUNCE_DAMPING
-                                        : 1,
-                            },
-                            {
-                                from: this.top,
-                                velocity: midVelocity.y,
-                                target: pan.y,
-                                dampingRatio:
-                                    pan.y !== glide.y
-                                        ? SPRING_BOUNCE_DAMPING
-                                        : 1,
-                            },
-                        ],
-                        ([scale, x, y]) => {
-                            this.left = x!;
-                            this.top = y!;
-                            this.setZoomStyles({
-                                x: x!,
-                                y: y!,
-                                scale: scale!,
-                            });
-                        },
-                        () => {
-                            this.cancelZoomSpring = undefined;
-                            this.core.outer.removeClass(
-                                'lg-zoom-dragging lg-zoom-drag-transition',
-                            );
-                            if (targetScale >= actualSizeScale) {
-                                this.setZoomImageSize(0);
-                            }
-                        },
+                    // A pinch that never twisted hands no angular
+                    // momentum over: its drift would wobble the photo.
+                    settled = gesture.end(
+                        twisted ? getTwistDelta(twist!) : 0,
+                        twisted
+                            ? getWindowedVelocity(angleSamples, Date.now()).x
+                            : 0,
                     );
                 }
+            }
+            const turn = settled ? settled.angle - gestureStart.angle : 0;
+            const fitRatio = settled
+                ? settled.fit / (gestureStart.fit || 1)
+                : 1;
+            const settledVisual = settled
+                ? (() => {
+                      const box = this.getImageBox();
+                      return getRotatedVisualSizeFor(
+                          box.width,
+                          box.height,
+                          settled.angle,
+                          settled.fit,
+                      );
+                  })()
+                : undefined;
+            gesture = undefined;
+            twist = undefined;
+            angleSamples = [];
+            const held = this.caught;
+            if (!locked && held) {
+                // Two fingers that never pinched: the toggle they
+                // caught goes on, as after a tap.
+                this.caught = undefined;
+                this.beginZoom(held.target.scale);
+                this.zoomTo(held.target, held.swap);
                 this.core.touchAction = undefined;
+                return;
+            }
+            if (
+                !cancelled &&
+                shouldCloseOnPinch({
+                    scale: this.scale,
+                    maxGestureScale,
+                    pinchToClose: this.core.settings.pinchToClose,
+                    closable: this.core.settings.closable,
+                    twisted,
+                })
+            ) {
+                // The close flight continues from the pinched pose
+                // with the midpoint's velocity: the image is centred
+                // in the slide, so the zoom's scale and pan are the
+                // slide's. The close strips the zoom styles in the
+                // same task (destroyModules → resetZoom), the frame
+                // the slide takes the pose over, so nothing snaps
+                // back to fit first.
+                this.core.outer.removeClass('lg-zoom-dragging');
+                this.core.closeGalleryFrom(
+                    this.getPose(),
+                    getWindowedVelocity(midSamples, Date.now()),
+                );
+            } else if (this.scale <= 1) {
+                // The under-fit squeeze springs back to fit exactly
+                // like the over-fit snap. lg-zoomed drops now (swipe
+                // availability and chrome state flip at release);
+                // the drag classes stay so per-frame styles apply
+                // uncut, and resetZoom's style strip at settle lands
+                // as a visual no-op (state is at scale 1 / pan 0).
+                this.core.outer.removeClass('lg-zoomed');
+                this.runZoom(
+                    [
+                        {
+                            ...MOTION_SPRINGS.glide,
+                            ...SCALE_REST,
+                            from: this.scale,
+                            velocity: 0,
+                            target: 1,
+                        },
+                        {
+                            ...MOTION_SPRINGS.glide,
+                            from: this.left,
+                            velocity: 0,
+                            target: 0,
+                        },
+                        {
+                            ...MOTION_SPRINGS.glide,
+                            from: this.top,
+                            velocity: 0,
+                            target: 0,
+                        },
+                    ],
+                    () => {
+                        this.core.outer.removeClass('lg-zoom-dragging');
+                        this.resetZoom();
+                    },
+                );
+            } else {
+                // Snap into [1, actual size] and re-project the pan
+                // through the same focal anchor, carried to the
+                // midpoint's last position and projected along its
+                // momentum, clamped into the exact bounds for the
+                // landed scale. The gesture-start snapshot keeps the
+                // cap identical to the live frames'. Velocity-seeded
+                // springs animate the snap (bounce only where the
+                // clamp cut the glide); transitions stand down until
+                // they settle.
+                const actualSizeScale = startMaxScale;
+                const targetScale = Math.min(
+                    this.scale,
+                    Math.max(actualSizeScale, 1),
+                );
+                const midVelocity = getWindowedVelocity(midSamples, Date.now());
+                const basePan = getTwoFingerPan(
+                    lastMid,
+                    startMid,
+                    startPan,
+                    initScale,
+                    targetScale * fitRatio,
+                    turn,
+                );
+                const glide = {
+                    x: basePan.x + project(midVelocity.x),
+                    y: basePan.y + project(midVelocity.y),
+                };
+                const pan = this.clampPinchPan(
+                    glide,
+                    targetScale,
+                    settledVisual,
+                );
+                // Buttons re-derive their anchor from left/top.
+                this.positionChanged = true;
+                this.manageActualPixelClassNames();
+                this.core.outer.addClass('lg-zoomed');
+
+                this.runZoom(
+                    [
+                        {
+                            ...MOTION_SPRINGS.glide,
+                            ...SCALE_REST,
+                            from: this.scale,
+                            velocity: 0,
+                            target: targetScale,
+                        },
+                        {
+                            ...MOTION_SPRINGS.glide,
+                            from: this.left,
+                            velocity: midVelocity.x,
+                            target: pan.x,
+                            dampingRatio:
+                                pan.x !== glide.x ? SPRING_BOUNCE_DAMPING : 1,
+                        },
+                        {
+                            ...MOTION_SPRINGS.glide,
+                            from: this.top,
+                            velocity: midVelocity.y,
+                            target: pan.y,
+                            dampingRatio:
+                                pan.y !== glide.y ? SPRING_BOUNCE_DAMPING : 1,
+                        },
+                    ],
+                    () => {
+                        this.core.outer.removeClass(
+                            'lg-zoom-dragging lg-zoom-drag-transition',
+                        );
+                        if (targetScale >= actualSizeScale) {
+                            this.setZoomImageSize();
+                        }
+                    },
+                );
+            }
+            this.core.touchAction = undefined;
+        };
+
+        this.core.$inner.on('touchend.lg', (e) => {
+            if (this.core.touchAction === 'pinch' && onStage(e.target)) {
+                endPinch(false);
+            }
+        });
+
+        this.core.$inner.on('touchcancel.lg', () => {
+            if (this.core.touchAction === 'pinch') {
+                endPinch(true);
             }
         });
     }
@@ -1229,6 +1746,42 @@ export default class Zoom {
             allowY,
             possibleSwipeCords,
         );
+
+        // A toggle the finger caught and then dragged: the finger had its
+        // pan, its scale finishes now, to the target the toggle had, the
+        // pan carried along (the image point under the stage centre kept)
+        // and clamped at that scale.
+        const caught = this.caught;
+        if (caught) {
+            this.caught = undefined;
+            const scale = caught.target.scale;
+            const glide = {
+                x: allowX ? current.x + project(velocity.x) : this.left,
+                y: allowY ? current.y + project(velocity.y) : this.top,
+            };
+            const pan =
+                scale > 1
+                    ? this.clampPinchPan(
+                          getPointZoomPan(
+                              { x: 0, y: 0 },
+                              glide,
+                              this.scale,
+                              scale,
+                          ),
+                          scale,
+                      )
+                    : { x: 0, y: 0 };
+            this.left = current.x;
+            this.top = current.y;
+            this.positionChanged = true;
+            this.beginZoom(scale);
+            this.zoomTo({ scale, x: pan.x, y: pan.y }, caught.swap, {
+                scale: 0,
+                x: velocity.x,
+                y: velocity.y,
+            });
+            return;
+        }
 
         // Project the momentum, then clamp into the pan bounds. A
         // clamped axis settles with a soft bounce; a free one glides.
@@ -1264,12 +1817,19 @@ export default class Zoom {
         }
 
         // The spring drives every frame, CSS transitions stand down
-        // until it settles.
+        // until it settles. The scale track rests where it is.
         this.core.outer.addClass('lg-zoom-dragging');
-        this.stopZoomSpring();
-        this.cancelZoomSpring = runSprings(
+        this.runZoom(
             [
                 {
+                    ...MOTION_SPRINGS.glide,
+                    ...SCALE_REST,
+                    from: this.scale,
+                    velocity: 0,
+                    target: this.scale,
+                },
+                {
+                    ...MOTION_SPRINGS.glide,
                     from: current.x,
                     velocity: velocity.x,
                     target: targetX,
@@ -1279,6 +1839,7 @@ export default class Zoom {
                             : 1,
                 },
                 {
+                    ...MOTION_SPRINGS.glide,
                     from: current.y,
                     velocity: velocity.y,
                     target: targetY,
@@ -1288,13 +1849,7 @@ export default class Zoom {
                             : 1,
                 },
             ],
-            ([x, y]) => {
-                this.left = x!;
-                this.top = y!;
-                this.setZoomSwipeStyles(_LGel, { x: x!, y: y! });
-            },
             () => {
-                this.cancelZoomSpring = undefined;
                 this.core.outer.removeClass(
                     'lg-zoom-dragging lg-zoom-drag-transition',
                 );
@@ -1309,17 +1864,27 @@ export default class Zoom {
         allowY: boolean,
         possibleSwipeCords: PossibleCords,
     ): Coords {
+        // Past the bounds the finger meets the edge wall, with the
+        // stage as its limit; the release clamps back inside.
         const distance: Coords = {} as Coords;
         if (allowY) {
             distance.y = this.top + (endCoords.y - startCoords.y);
             if (this.isBeyondPossibleTop(distance.y, possibleSwipeCords.minY)) {
-                const diffMinY = possibleSwipeCords.minY - distance.y;
-                distance.y = possibleSwipeCords.minY - diffMinY / 6;
+                distance.y =
+                    possibleSwipeCords.minY +
+                    getRubberBand(
+                        distance.y - possibleSwipeCords.minY,
+                        this.containerRect.height,
+                    );
             } else if (
                 this.isBeyondPossibleBottom(distance.y, possibleSwipeCords.maxY)
             ) {
-                const diffMaxY = distance.y - possibleSwipeCords.maxY;
-                distance.y = possibleSwipeCords.maxY + diffMaxY / 6;
+                distance.y =
+                    possibleSwipeCords.maxY +
+                    getRubberBand(
+                        distance.y - possibleSwipeCords.maxY,
+                        this.containerRect.height,
+                    );
             }
         } else {
             distance.y = this.top;
@@ -1330,13 +1895,21 @@ export default class Zoom {
             if (
                 this.isBeyondPossibleLeft(distance.x, possibleSwipeCords.minX)
             ) {
-                const diffMinX = possibleSwipeCords.minX - distance.x;
-                distance.x = possibleSwipeCords.minX - diffMinX / 6;
+                distance.x =
+                    possibleSwipeCords.minX +
+                    getRubberBand(
+                        distance.x - possibleSwipeCords.minX,
+                        this.containerRect.width,
+                    );
             } else if (
                 this.isBeyondPossibleRight(distance.x, possibleSwipeCords.maxX)
             ) {
-                const difMaxX = distance.x - possibleSwipeCords.maxX;
-                distance.x = possibleSwipeCords.maxX + difMaxX / 6;
+                distance.x =
+                    possibleSwipeCords.maxX +
+                    getRubberBand(
+                        distance.x - possibleSwipeCords.maxX,
+                        this.containerRect.width,
+                    );
             }
         } else {
             distance.x = this.left;
@@ -1364,12 +1937,7 @@ export default class Zoom {
     }
 
     getPossibleSwipeDragCords(scale?: number): PossibleCords {
-        const $image = this.core
-            .getSlideItem(this.core.index)
-            .find('.lg-image')
-            .first();
-
-        const imgRect = $image.get().getBoundingClientRect();
+        const imgRect = this.getImageBox().rect;
 
         let imageHeight = imgRect.height;
         let imageWidth = imgRect.width;
@@ -1492,20 +2060,37 @@ export default class Zoom {
                     t: Date.now(),
                 });
 
-                const distance = this.getZoomSwipeCords(
-                    startCoords,
-                    endCoords,
-                    allowX,
-                    allowY,
-                    possibleSwipeCords,
-                );
-
                 if (
-                    Math.abs(endCoords.x - startCoords.x) > 15 ||
-                    Math.abs(endCoords.y - startCoords.y) > 15
+                    !isMoved &&
+                    (Math.abs(endCoords.x - startCoords.x) > ZOOM_SWIPE_SLOP ||
+                        Math.abs(endCoords.y - startCoords.y) > ZOOM_SWIPE_SLOP)
                 ) {
                     isMoved = true;
-                    this.setZoomSwipeStyles(_LGel, distance);
+                    // A caught toggle keeps its catch: the finger has its
+                    // pan, its scale finishes at the release.
+                    // Re-base the origin by the slop: the image starts
+                    // moving from where it is and trails the finger by
+                    // the slop, instead of jumping it in one frame.
+                    startCoords = {
+                        x:
+                            startCoords.x +
+                            clampSlop(endCoords.x - startCoords.x),
+                        y:
+                            startCoords.y +
+                            clampSlop(endCoords.y - startCoords.y),
+                    };
+                }
+                if (isMoved) {
+                    this.setZoomSwipeStyles(
+                        _LGel,
+                        this.getZoomSwipeCords(
+                            startCoords,
+                            endCoords,
+                            allowX,
+                            allowY,
+                            possibleSwipeCords,
+                        ),
+                    );
                 }
             }
         });
@@ -1534,6 +2119,25 @@ export default class Zoom {
                     getWindowedVelocity(samples, Date.now()),
                 );
             }
+        });
+
+        this.core.$inner.on('touchcancel.lg', () => {
+            if (this.core.touchAction !== 'zoomSwipe') {
+                return;
+            }
+            // The system took the touch: a release without momentum,
+            // nothing left armed.
+            this.core.touchAction = undefined;
+            this.core.outer.removeClass('lg-zoom-dragging');
+            if (!isMoved) {
+                this.settleIntoBounds();
+                return;
+            }
+            isMoved = false;
+            this.touchendZoom(startCoords, endCoords, allowX, allowY, {
+                x: 0,
+                y: 0,
+            });
         });
     }
 
@@ -1611,6 +2215,8 @@ export default class Zoom {
             (e) => {
                 if (isDragging) {
                     isMoved = true;
+                    // A caught toggle keeps its catch: the finger has its
+                    // pan, its scale finishes at the release.
                     endCoords = this.getDragCords(e);
                     dragSamples = pushVelocitySample(dragSamples, {
                         x: endCoords.x,
@@ -1658,6 +2264,10 @@ export default class Zoom {
                 }
 
                 isMoved = false;
+            } else if (this.caught) {
+                // The mousedown caught a toggle but no drag took over: a
+                // click lets it finish.
+                this.settleIntoBounds();
             }
 
             this.core.outer.removeClass('lg-grabbing').addClass('lg-grab');
@@ -1673,7 +2283,6 @@ export default class Zoom {
             this.resetImageTranslate(this.core.index);
         }
         this.resetZoom();
-        this.zoomInProgress = false;
     }
 
     destroy(): void {

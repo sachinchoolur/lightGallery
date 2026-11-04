@@ -1,4 +1,7 @@
-import { VirtualizationSettings } from '@lightgallery/headless';
+import {
+    MotionPreference,
+    VirtualizationSettings,
+} from '@lightgallery/headless';
 
 import { LgIcons } from './lg-icons';
 import { GalleryItem } from './lg-utils';
@@ -108,9 +111,15 @@ export type LightGallerySettings = Partial<
 export interface LightGalleryCoreSettings {
     /**
      * Type of transition between images. Every mode follows the finger on
-     * swipe and drag. The decorative 2.x modes were removed in 3.1; a
-     * gallery still configured with one renders as `lg-slide` and warns
-     * once. See <a href="/demos/transitions/">Transitions</a>.
+     * swipe and drag. `lg-parallax` (3.3) slides the frame with the finger
+     * while the photo inside moves at half the speed, so the frame's edge
+     * passes over it like a window. `lg-stack` (3.3) slides the next
+     * slide over the current one, which recedes beneath it; going back
+     * peels the top slide away. `lg-wipe` (3.3) reveals the next slide
+     * behind a cut that sits under the finger, the current one dimming
+     * in place beneath it. The decorative 2.x modes were removed
+     * in 3.1; a gallery still configured with one renders as `lg-slide`
+     * and warns once. See <a href="/demos/transitions/">Transitions</a>.
      */
     mode:
         | 'lg-slide'
@@ -121,7 +130,10 @@ export interface LightGalleryCoreSettings {
         | 'lg-zoom-out-big'
         | 'lg-soft-zoom'
         | 'lg-scale-up'
-        | 'lg-slide-skew';
+        | 'lg-slide-skew'
+        | 'lg-parallax'
+        | 'lg-stack'
+        | 'lg-wipe';
 
     /**
      * Slide animation CSS easing property
@@ -437,6 +449,22 @@ export interface LightGalleryCoreSettings {
     direction: 'ltr' | 'rtl' | 'auto';
 
     /**
+     * How much the gallery moves. 'auto' follows the viewer's
+     * reduced-motion preference and reacts when it changes; 'reduced'
+     * always uses the calm profile; 'full' ignores the preference.
+     * @description The calm profile keeps the gallery responsive instead
+     * of switching animation off: slides crossfade in 150 ms instead of
+     * travelling, the gallery opens and closes with a 200 ms fade in
+     * place, the controls fade in 120 ms, and the slide-end bump is off.
+     * Under it, the resolved settings read mode 'lg-fade', speed 150,
+     * startAnimationDuration 200, backdropDuration 200, zoomFromOrigin
+     * false and slideEndAnimation false.
+     * See <a href="/docs/accessibility/#reduced-motion">Reduced motion</a>.
+     * @version V3.2.0
+     */
+    motion: MotionPreference;
+
+    /**
      * Option to get captions from alt or title tags.
      */
     getCaptionFromTitleOrAlt: boolean;
@@ -635,9 +663,12 @@ export interface LightGalleryCoreSettings {
 
     /**
      * Separate settings for mobile devices
-     * @description Note - this is applied only at the time of loading
-     * by default controls and close buttons are disabled on mobile devices.
-     * use this option if you want to enable them or change any other settings for mobile devices
+     * @description Note - this is applied only at the time of loading.
+     * By default the arrows, the close button, the download button and
+     * the gesture buttons are off on mobile devices, and the thumbnails
+     * are smaller (`thumbWidth` 60, `thumbHeight` '48px' instead of
+     * 100 and '80px'). Use this option to enable them or change any
+     * other setting, plugin settings included, for mobile devices.
      * Note - mobileSettings does not merge default values, you need to provide all mobileSettings including default values
      */
     mobileSettings: Partial<MobileSettings>;
@@ -715,6 +746,7 @@ export const lightGalleryCoreSettings: LightGalleryCoreSettings = {
     hideControlOnEnd: false,
     mousewheel: false,
     direction: 'ltr',
+    motion: 'auto',
     getCaptionFromTitleOrAlt: true,
     appendSubHtmlTo: '.lg-sub-html',
     subHtmlSelectorRelative: false,
@@ -749,6 +781,10 @@ export const lightGalleryCoreSettings: LightGalleryCoreSettings = {
         showCloseIcon: false,
         download: false,
         showGestureButtons: false,
+        // The thumbnail plugin's size on a phone: more thumbnails in the
+        // strip, less of the stage taken.
+        thumbWidth: 60,
+        thumbHeight: '48px',
     } as MobileSettings,
     plugins: [],
     strings: {

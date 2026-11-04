@@ -1,5 +1,5 @@
 /*!
- * lightgallery | 3.0.0 | October 8th 2026
+ * lightgallery | 3.0.0 | November 4th 2026
  * http://www.lightgalleryjs.com/
  * Copyright (c) 2020 Sachin Neravath;
  * @license GPLv3
@@ -40,6 +40,53 @@ function stepSpring(state, target, dtMs, {
 }
 function isSpringSettled(state, target, restDelta = 0.3, restVelocity = 0.012) {
   return Math.abs(state.position - target) < restDelta && Math.abs(state.velocity) < restVelocity;
+}
+function sampleStepAt(elapsedMs, stepMs) {
+  if (elapsedMs < stepMs * 20) {
+    return stepMs;
+  }
+  if (elapsedMs < stepMs * 40) {
+    return stepMs * 2;
+  }
+  return stepMs * 4;
+}
+function springStateAt(from, velocity, target, config = {}, tMs) {
+  return stepSpring(
+    { position: from, velocity },
+    target,
+    Math.max(tMs, 0),
+    config
+  );
+}
+const RUBBER_BAND_STIFFNESS = 0.55;
+function getRubberBand(overshoot, limit, stiffness = RUBBER_BAND_STIFFNESS) {
+  if (overshoot === 0 || limit <= 0) {
+    return 0;
+  }
+  const x = Math.abs(overshoot);
+  return Math.sign(overshoot) * (1 - 1 / (x * stiffness / limit + 1)) * limit;
+}
+const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_RADIUS = 30;
+const TAP_SLOP = 15;
+function tapHasMoved(tap, toX, toY) {
+  const dx = toX - tap.x;
+  const dy = toY - tap.y;
+  return dx * dx + dy * dy > TAP_SLOP * TAP_SLOP;
+}
+function isDoubleTap(first, next) {
+  if (!first || first.moved || !first.lifted) {
+    return false;
+  }
+  if (next.t - first.t > DOUBLE_TAP_MS) {
+    return false;
+  }
+  const dx = next.x - first.x;
+  const dy = next.y - first.y;
+  return dx * dx + dy * dy <= DOUBLE_TAP_RADIUS * DOUBLE_TAP_RADIUS;
+}
+function completesDoubleTap(second, t) {
+  return !second.moved && t - second.t <= DOUBLE_TAP_MS;
 }
 function parseImageSize(lgSize, viewportWidth) {
   if (!lgSize) {
@@ -105,36 +152,43 @@ function clampPanToStage(pan, bounds, stageBottomExtra) {
     y: Math.min(Math.max(pan.y, floorY), bounds.maxY)
   };
 }
-function getPinchPan(currentMid, startMid, startPan, startScale, scale) {
-  const projected = getPointZoomPan(startMid, startPan, startScale, scale);
+function rubberBandPanToStage(pan, bounds, stageBottomExtra, stageWidth, stageHeight) {
+  const floorY = Math.min(-bounds.maxY + stageBottomExtra, bounds.maxY);
+  const band = (value, min, max, limit) => {
+    if (value > max) {
+      return max + getRubberBand(value - max, limit);
+    }
+    if (value < min) {
+      return min + getRubberBand(value - min, limit);
+    }
+    return value;
+  };
   return {
-    x: projected.x + (currentMid.x - startMid.x),
-    y: projected.y + (currentMid.y - startMid.y)
+    x: band(pan.x, -bounds.maxX, bounds.maxX, stageWidth),
+    y: band(pan.y, floorY, bounds.maxY, stageHeight)
   };
 }
 function getPointerDistance(a, b) {
-  return Math.sqrt(
-    (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)
-  );
+  return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
 }
-const PINCH_UNDER_FRICTION = 0.15;
-const PINCH_OVER_FRICTION = 0.05;
+const PINCH_UNDER_LIMIT = 0.5;
+const PINCH_OVER_LIMIT = 0.5;
 function getPinchScale(startDistance, currentDistance, startScale, maxScale, infiniteZoom, pinchToCloseArmed = false) {
   if (startDistance <= 0) {
     return startScale;
   }
   let scale = currentDistance / startDistance * startScale;
   if (scale < 1 && !pinchToCloseArmed) {
-    scale = 1 + (scale - 1) * PINCH_UNDER_FRICTION;
+    scale = 1 + getRubberBand(scale - 1, PINCH_UNDER_LIMIT);
   }
   const cap = Math.max(maxScale, 1);
   if (!infiniteZoom && scale > cap) {
-    scale = cap + (scale - cap) * PINCH_OVER_FRICTION;
+    scale = cap + getRubberBand(scale - cap, PINCH_OVER_LIMIT * cap);
   }
   return scale;
 }
 function shouldCloseOnPinch(input) {
-  return input.pinchToClose && input.closable && input.scale < 1 && input.maxGestureScale <= 1;
+  return input.pinchToClose && input.closable && !input.twisted && input.scale < 1 && input.maxGestureScale <= 1;
 }
 function parseSrcset(srcset) {
   const candidates = [];
@@ -205,6 +259,84 @@ function getActualSizeWidth(item, viewport, naturalWidth) {
   }
   return naturalWidth;
 }
+var __defProp$2 = Object.defineProperty;
+var __defProps$2 = Object.defineProperties;
+var __getOwnPropDescs$2 = Object.getOwnPropertyDescriptors;
+var __getOwnPropSymbols$2 = Object.getOwnPropertySymbols;
+var __hasOwnProp$2 = Object.prototype.hasOwnProperty;
+var __propIsEnum$2 = Object.prototype.propertyIsEnumerable;
+var __defNormalProp$2 = (obj, key, value) => key in obj ? __defProp$2(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __spreadValues$2 = (a, b) => {
+  for (var prop in b || (b = {}))
+    if (__hasOwnProp$2.call(b, prop))
+      __defNormalProp$2(a, prop, b[prop]);
+  if (__getOwnPropSymbols$2)
+    for (var prop of __getOwnPropSymbols$2(b)) {
+      if (__propIsEnum$2.call(b, prop))
+        __defNormalProp$2(a, prop, b[prop]);
+    }
+  return a;
+};
+var __spreadProps$2 = (a, b) => __defProps$2(a, __getOwnPropDescs$2(b));
+const MOTION_SPRINGS = {
+  glide: {
+    dampingRatio: SPRING_SETTLE_DAMPING,
+    naturalFrequency: SPRING_NATURAL_FREQUENCY
+  }
+};
+let motionTimeScale = 1;
+function getMotionTimeScale() {
+  return motionTimeScale;
+}
+let motionHandOff = true;
+function getMotionHandOff() {
+  return motionHandOff;
+}
+let springObserver;
+function getSpringObserver() {
+  return springObserver;
+}
+const SCALE_REST = { restDelta: 5e-4, restVelocity: 1e-5 };
+function getFlightStateAt(tracks, tMs) {
+  const states = tracks.map(
+    (track) => springStateAt(track.from, track.velocity, track.target, track, tMs)
+  );
+  return {
+    values: states.map((s) => s.position),
+    velocities: states.map((s) => s.velocity)
+  };
+}
+const ZOOM_REST_VELOCITY = { scale: 0, x: 0, y: 0 };
+function getZoomToggleTracks(from, to, velocity = ZOOM_REST_VELOCITY) {
+  return [
+    __spreadProps$2(__spreadValues$2(__spreadValues$2({}, MOTION_SPRINGS.glide), SCALE_REST), {
+      from: from.scale,
+      velocity: velocity.scale,
+      target: to.scale
+    }),
+    __spreadProps$2(__spreadValues$2({}, MOTION_SPRINGS.glide), {
+      from: from.x,
+      velocity: velocity.x,
+      target: to.x
+    }),
+    __spreadProps$2(__spreadValues$2({}, MOTION_SPRINGS.glide), {
+      from: from.y,
+      velocity: velocity.y,
+      target: to.y
+    })
+  ];
+}
+function getZoomStateAt(tracks, tMs) {
+  const { values, velocities } = getFlightStateAt(tracks, tMs);
+  return {
+    pose: { scale: values[0], x: values[1], y: values[2] },
+    velocity: {
+      scale: velocities[0],
+      x: velocities[1],
+      y: velocities[2]
+    }
+  };
+}
 const VELOCITY_WINDOW_MS = 100;
 const MIN_DISPLACEMENT = 1;
 const MIN_WINDOW_SPAN_MS = 5;
@@ -229,6 +361,73 @@ function getWindowedVelocity(samples, releaseTime, windowMs = VELOCITY_WINDOW_MS
     y: Math.abs(dy) > MIN_DISPLACEMENT ? dy / dt : 0
   };
 }
+var __defProp$1 = Object.defineProperty;
+var __defProps$1 = Object.defineProperties;
+var __getOwnPropDescs$1 = Object.getOwnPropertyDescriptors;
+var __getOwnPropSymbols$1 = Object.getOwnPropertySymbols;
+var __hasOwnProp$1 = Object.prototype.hasOwnProperty;
+var __propIsEnum$1 = Object.prototype.propertyIsEnumerable;
+var __defNormalProp$1 = (obj, key, value) => key in obj ? __defProp$1(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __spreadValues$1 = (a, b) => {
+  for (var prop in b || (b = {}))
+    if (__hasOwnProp$1.call(b, prop))
+      __defNormalProp$1(a, prop, b[prop]);
+  if (__getOwnPropSymbols$1)
+    for (var prop of __getOwnPropSymbols$1(b)) {
+      if (__propIsEnum$1.call(b, prop))
+        __defNormalProp$1(a, prop, b[prop]);
+    }
+  return a;
+};
+var __spreadProps$1 = (a, b) => __defProps$1(a, __getOwnPropDescs$1(b));
+const ROTATE_LOCK_DEGREES = 20;
+function getPointerAngle(a, b) {
+  return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+}
+function unwrapAngle(previous, next) {
+  let angle = next;
+  while (angle - previous > 180) {
+    angle -= 360;
+  }
+  while (angle - previous < -180) {
+    angle += 360;
+  }
+  return angle;
+}
+function startTwist(angle) {
+  return { base: angle, last: angle, locked: false, offset: 0 };
+}
+function moveTwist(state, angle, lock = ROTATE_LOCK_DEGREES) {
+  const next = unwrapAngle(state.last, angle);
+  if (state.locked) {
+    return __spreadProps$1(__spreadValues$1({}, state), { last: next });
+  }
+  const turned = next - state.base;
+  if (Math.abs(turned) < lock) {
+    return __spreadProps$1(__spreadValues$1({}, state), { last: next });
+  }
+  return { base: next, last: next, locked: true, offset: turned };
+}
+function getTwistDelta(state, lock = ROTATE_LOCK_DEGREES) {
+  if (!state.locked) {
+    return 0;
+  }
+  const turned = state.last - state.base;
+  const caughtUp = lock > 0 ? Math.min(1, Math.abs(turned) / lock) : 1;
+  return turned + state.offset * caughtUp;
+}
+function getTwoFingerPan(currentMid, startMid, startPan, startScale, scale, twistDegrees) {
+  const ratio = startScale ? scale / startScale : 1;
+  const radians = twistDegrees * Math.PI / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const dx = (startPan.x - startMid.x) * ratio;
+  const dy = (startPan.y - startMid.y) * ratio;
+  return {
+    x: currentMid.x + dx * cos - dy * sin,
+    y: currentMid.y + dx * sin + dy * cos
+  };
+}
 function getRotatedVisualSize(width, height, transform) {
   if (!transform) {
     return { width, height };
@@ -237,38 +436,222 @@ function getRotatedVisualSize(width, height, transform) {
   const scale = /scale3d\((-?\d+(?:\.\d+)?)/.exec(transform);
   const fit = (scale == null ? void 0 : scale[1]) ? Math.abs(parseFloat(scale[1])) : 1;
   const degrees = (rotate == null ? void 0 : rotate[1]) ? parseFloat(rotate[1]) : 0;
+  return getRotatedVisualSizeFor(width, height, degrees, fit);
+}
+function getRotatedVisualSizeFor(width, height, degrees, fit = 1) {
   const normalized = (degrees % 360 + 360) % 360;
   return normalized === 90 || normalized === 270 ? { width: height * fit, height: width * fit } : { width: width * fit, height: height * fit };
 }
 const MAX_FRAME_MS = 64;
-function runSprings(tracks, onFrame, onDone) {
+const SAMPLE_STEP_MS = 8;
+function canHandOff(handOff) {
+  return !!handOff && getMotionHandOff() && typeof Element !== "undefined" && typeof Element.prototype.animate === "function" && handOff.elements.some((el) => !!el);
+}
+const SHADE = "--lg-shade";
+function canAnimateShade() {
+  const css = globalThis.CSS;
+  return typeof (css == null ? void 0 : css.registerProperty) === "function";
+}
+function record(handOff, frames, times, render) {
+  const els = handOff.elements.filter((el) => !!el);
+  const lists = els.map(() => []);
+  const duration = times[times.length - 1] || 1;
+  frames.forEach((frame, k) => {
+    render(frame);
+    els.forEach((el, i) => {
+      lists[i].push({
+        offset: times[k] / duration,
+        transform: el.style.transform,
+        opacity: el.style.opacity,
+        [SHADE]: el.style.getPropertyValue(SHADE)
+      });
+    });
+  });
+  render(frames[0]);
+  return els.map((el, i) => {
+    const keyframes = lists[i];
+    const hasTransform = keyframes.some((k) => k.transform);
+    const hasOpacity = keyframes.some((k) => k.opacity);
+    const hasShade = canAnimateShade() && keyframes.some((k) => k[SHADE]);
+    return {
+      el,
+      keyframes: keyframes.map((k) => {
+        const frame = { offset: k.offset };
+        if (hasTransform) {
+          frame.transform = k.transform || "none";
+        }
+        if (hasOpacity) {
+          frame.opacity = k.opacity || "1";
+        }
+        if (hasShade) {
+          frame[SHADE] = k[SHADE] || "0";
+        }
+        return frame;
+      })
+    };
+  });
+}
+function settleStyles(recorded) {
+  recorded.forEach(({ el }) => {
+    void getComputedStyle(el).transform;
+  });
+}
+function animate(recorded, duration) {
+  return recorded.map(({ el, keyframes }) => {
+    const animation = el.animate(keyframes, {
+      duration,
+      easing: "linear",
+      fill: "forwards"
+    });
+    animation.playbackRate = getMotionTimeScale();
+    return animation;
+  });
+}
+function currentTimeOf(animations) {
+  var _a;
+  const time = (_a = animations[0]) == null ? void 0 : _a.currentTime;
+  return typeof time === "number" ? time : 0;
+}
+function sampleTracks(tracks) {
+  let states = tracks.map((t) => ({
+    position: t.from,
+    velocity: t.velocity
+  }));
+  const times = [0];
+  const frames = [states.map((s) => s.position)];
+  let elapsed = 0;
+  const settled = () => states.every(
+    (s, i) => isSpringSettled(
+      s,
+      tracks[i].target,
+      tracks[i].restDelta,
+      tracks[i].restVelocity
+    )
+  );
+  while (!settled() && elapsed < 5e3) {
+    const step = sampleStepAt(elapsed, SAMPLE_STEP_MS);
+    states = states.map(
+      (s, i) => stepSpring(s, tracks[i].target, step, tracks[i])
+    );
+    elapsed += step;
+    times.push(elapsed);
+    frames.push(states.map((s) => s.position));
+  }
+  frames[frames.length - 1] = tracks.map((t) => t.target);
+  return { duration: elapsed, times, frames };
+}
+function valuesAt(frames, times, tMs) {
+  let hi = 1;
+  while (hi < times.length - 1 && times[hi] < tMs) {
+    hi++;
+  }
+  const lo = Math.max(hi - 1, 0);
+  const span = times[hi] - times[lo];
+  const f = span > 0 ? Math.max(0, Math.min((tMs - times[lo]) / span, 1)) : 0;
+  return frames[lo].map((v, i) => v + (frames[hi][i] - v) * f);
+}
+function runSprings(tracks, onFrame, onDone, handOff) {
+  if (canHandOff(handOff)) {
+    const { duration, times, frames } = sampleTracks(tracks);
+    if (frames.length > 1) {
+      const recorded = record(handOff, frames, times, onFrame);
+      const animations = animate(recorded, duration);
+      let done = false;
+      let raf2 = 0;
+      const onTick = handOff.onTick;
+      const finish = () => {
+        if (done) {
+          return;
+        }
+        done = true;
+        cancelAnimationFrame(raf2);
+        const last2 = frames[frames.length - 1];
+        onTick == null ? void 0 : onTick(last2);
+        onFrame(last2);
+        animations.forEach((a) => a.cancel());
+        settleStyles(recorded);
+        onDone == null ? void 0 : onDone();
+      };
+      const tick = () => {
+        var _a;
+        if (done) {
+          return;
+        }
+        const values = valuesAt(
+          frames,
+          times,
+          currentTimeOf(animations)
+        );
+        onTick == null ? void 0 : onTick(values);
+        (_a = getSpringObserver()) == null ? void 0 : _a({
+          positions: values,
+          velocities: values.map(() => 0),
+          targets: tracks.map((t) => t.target),
+          settled: false
+        });
+        raf2 = requestAnimationFrame(tick);
+      };
+      if (onTick || getSpringObserver()) {
+        raf2 = requestAnimationFrame(tick);
+      }
+      animations[0].onfinish = finish;
+      return () => {
+        if (done) {
+          return duration;
+        }
+        done = true;
+        cancelAnimationFrame(raf2);
+        const elapsed2 = currentTimeOf(animations);
+        const values = valuesAt(frames, times, elapsed2);
+        animations.forEach((a) => a.cancel());
+        onFrame(values);
+        settleStyles(recorded);
+        return elapsed2;
+      };
+    }
+  }
   let raf = 0;
   let last = Date.now();
+  let elapsed = 0;
   const states = tracks.map((t) => ({
     position: t.from,
     velocity: t.velocity
   }));
   const frame = () => {
+    var _a, _b;
     const now = Date.now();
-    const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS);
+    const dt = Math.min(Math.max(now - last, 0), MAX_FRAME_MS) * getMotionTimeScale();
     last = now;
+    elapsed += dt;
     let settled = true;
     tracks.forEach((t, i) => {
       states[i] = stepSpring(states[i], t.target, dt, t);
-      if (!isSpringSettled(states[i], t.target)) {
+      if (!isSpringSettled(
+        states[i],
+        t.target,
+        t.restDelta,
+        t.restVelocity
+      )) {
         settled = false;
       }
     });
     if (settled) {
-      onFrame(tracks.map((t) => t.target));
+      const targets = tracks.map((t) => t.target);
+      (_a = handOff == null ? void 0 : handOff.onTick) == null ? void 0 : _a.call(handOff, targets);
+      onFrame(targets);
       onDone == null ? void 0 : onDone();
       return;
     }
-    onFrame(states.map((s) => s.position));
+    const positions = states.map((s) => s.position);
+    (_b = handOff == null ? void 0 : handOff.onTick) == null ? void 0 : _b.call(handOff, positions);
+    onFrame(positions);
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
-  return () => cancelAnimationFrame(raf);
+  return () => {
+    cancelAnimationFrame(raf);
+    return elapsed;
+  };
 }
 const zoomSettings = {
   scale: 1,
@@ -294,6 +677,8 @@ const lGEvents = {
   flipVertical: "lgFlipVertical"
 };
 var __defProp = Object.defineProperty;
+var __defProps = Object.defineProperties;
+var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
 var __getOwnPropSymbols = Object.getOwnPropertySymbols;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __propIsEnum = Object.prototype.propertyIsEnumerable;
@@ -309,9 +694,25 @@ var __spreadValues = (a, b) => {
     }
   return a;
 };
-const ZOOM_TRANSITION_DURATION = 500;
+var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
+const ZOOM_SWIPE_SLOP = 15;
+const PINCH_SLOP = 5;
+const clampSlop = (delta) => Math.sign(delta) * Math.min(Math.abs(delta), ZOOM_SWIPE_SLOP);
+function writeZoomPose(wrap, image, dummy, pose) {
+  const scale = `scale3d(${pose.scale}, ${pose.scale}, 1)`;
+  if (image) {
+    image.style.transform = scale;
+  }
+  if (dummy) {
+    dummy.style.transform = scale;
+  }
+  if (wrap) {
+    wrap.style.transform = `translate3d(${pose.x}px, ${pose.y}px, 0)`;
+  }
+}
 class Zoom {
   constructor(instance, $LG) {
+    this.zoomIndex = -1;
     this.core = instance;
     this.$LG = $LG;
     this.settings = __spreadValues(__spreadValues({}, zoomSettings), this.core.settings);
@@ -384,15 +785,15 @@ class Zoom {
         allowY: false
       };
     }
-    const $image = this.core.getSlideItem(this.core.index).find(".lg-image").first().get();
+    const box = this.getImageBox();
     let height = 0;
     let width = 0;
-    const rect = $image.getBoundingClientRect();
+    const rect = box.rect;
     if (scale) {
       const visual = this.getVisualImageSize(
-        $image,
-        $image.offsetWidth,
-        $image.offsetHeight
+        box.image,
+        box.width,
+        box.height
       );
       height = visual.height * scale;
       width = visual.width * scale;
@@ -401,7 +802,7 @@ class Zoom {
       width = rect.width + scaleDiff * rect.width;
     } else if (this.core.currentImageSize) {
       const visual = this.getVisualImageSize(
-        $image,
+        box.image,
         this.core.currentImageSize.width,
         this.core.currentImageSize.height
       );
@@ -422,12 +823,17 @@ class Zoom {
     this.containerRect = this.core.$content.get().getBoundingClientRect();
   }
   /**
-   * @desc Image zoom
-   * Translate the wrap and scale the image to get better user experience
+   * @desc Image zoom: the target scale and the pan that keeps the
+   * anchor point (the tap, or the stage centre) where it is, then the
+   * springs that take the image there.
    *
-   * @param {String} scale - Zoom decrement/increment value
+   * @param scale - The scale to land on
+   * @param scaleDiff - Its difference from the scale shown
+   * @param reposition - Clamp the pan into the stage bounds
+   * @param resetToMax - Swap the image to its natural pixels at rest
+   * @param velocity - The velocity of a spring the toggle interrupted
    */
-  zoomImage(scale, scaleDiff, reposition, resetToMax) {
+  zoomImage(scale, scaleDiff, reposition, resetToMax, velocity) {
     if (!this.containerRect || Math.abs(scaleDiff) <= 0) return;
     const offsetX = this.containerRect.width / 2 + this.containerRect.left;
     const offsetY = this.containerRect.height / 2 + this.containerRect.top + this.scrollTop;
@@ -437,7 +843,7 @@ class Zoom {
       this.positionChanged = false;
     }
     if (this.positionChanged) {
-      const previousScale = this.scale - scaleDiff;
+      const previousScale = this.scale;
       originalX = previousScale ? this.left / previousScale : 0;
       originalY = previousScale ? this.top / previousScale : 0;
       this.pageX = offsetX - originalX;
@@ -464,16 +870,115 @@ class Zoom {
       x = clamped.x;
       y = clamped.y;
     }
-    this.setZoomStyles({
-      x,
-      y,
-      scale
-    });
-    this.left = x;
-    this.top = y;
-    if (resetToMax) {
-      this.setZoomImageSize();
+    this.zoomTo({ scale, x, y }, resetToMax, velocity);
+  }
+  /** The pose the image shows: the live scale and pan. */
+  getPose() {
+    return { scale: this.scale, x: this.left, y: this.top };
+  }
+  /** Whether the current slide's real image is in the DOM. */
+  hasImage() {
+    return !!this.core.getSlideItem(this.core.index).find(".lg-image").first().get();
+  }
+  /**
+   * The photo's box: the image and its layout size and rect. While
+   * the first slide's dummy stands in (the real image lands with the
+   * flight and has no layout until it loads), the dummy's size and
+   * rect, the fitted box the image takes on load, so a pinch or a
+   * tap before the load clamps against the photo the user sees.
+   */
+  getImageBox() {
+    const $item = this.core.getSlideItem(this.core.index);
+    const image = $item.find(".lg-image").first().get();
+    const dummy = image.offsetWidth ? void 0 : $item.find(".lg-dummy-img").first().get();
+    const box = dummy != null ? dummy : image;
+    return {
+      image,
+      width: box.offsetWidth,
+      height: box.offsetHeight,
+      rect: box.getBoundingClientRect()
+    };
+  }
+  /**
+   * Take the image to `target` on springs from the pose it shows (a
+   * toggle: a double tap, a double click, the zoom buttons, actual
+   * size), continuing with `velocity` when the toggle interrupted a
+   * running spring. At rest a zoom back to fit strips the zoom styles
+   * and a zoom that reaches actual size swaps the image to its natural
+   * pixels. With motion reduced the target is written at once.
+   */
+  zoomTo(target, swap, velocity) {
+    const land = () => {
+      if (target.scale <= 1) {
+        this.resetZoom();
+      } else if (swap) {
+        this.setZoomImageSize();
+      }
+    };
+    if (this.core.settings.motion === "reduced") {
+      this.stopZoomSpring();
+      this.caught = void 0;
+      this.left = target.x;
+      this.top = target.y;
+      this.setZoomStyles(target);
+      land();
+      return;
     }
+    this.runZoom(
+      getZoomToggleTracks(this.getPose(), target, velocity),
+      land,
+      {
+        target,
+        swap
+      }
+    );
+  }
+  /**
+   * Run springs on scale, x and y (in that order) for the current
+   * slide, the wrap and the image handed to the compositor. One run
+   * at a time: a new one stops the one in flight.
+   */
+  runZoom(tracks, onDone, toggle) {
+    this.stopZoomSpring();
+    this.caught = void 0;
+    const $item = this.core.getSlideItem(this.core.index);
+    const wrap = $item.find(".lg-img-wrap").first().get();
+    const image = $item.find(".lg-image").first().get();
+    const dummy = this.core.outer.find(".lg-current .lg-dummy-img").first().get();
+    const write = (pose) => {
+      this.scale = pose.scale;
+      this.left = pose.x;
+      this.top = pose.y;
+      writeZoomPose(wrap, image, dummy, pose);
+    };
+    write({
+      scale: tracks[0].from,
+      x: tracks[1].from,
+      y: tracks[2].from
+    });
+    const run = { tracks, write, cancel: () => 0, toggle };
+    run.cancel = runSprings(
+      tracks,
+      ([scale, x, y]) => write({ scale, x, y }),
+      () => {
+        if (this.run === run) {
+          this.run = void 0;
+        }
+        onDone();
+      },
+      {
+        elements: [wrap, image, dummy],
+        // The compositor plays the frames; the state follows them
+        // so a reader mid-run (a tap's settle, a gesture start)
+        // sees where the image is, not where the run began.
+        onTick: ([scale, x, y]) => {
+          this.scale = scale;
+          this.left = x;
+          this.top = y;
+        }
+      }
+    );
+    this.run = run;
   }
   resetImageTranslate(index) {
     if (!this.isImageSlide(index)) {
@@ -490,7 +995,7 @@ class Zoom {
       $image.removeClass("no-transition");
     }, 10);
   }
-  setZoomImageSize(delay = ZOOM_TRANSITION_DURATION) {
+  setZoomImageSize(delay = 0) {
     const $image = this.core.getSlideItem(this.core.index).find(".lg-image").first();
     setTimeout(() => {
       if (this.core.touchAction) {
@@ -529,53 +1034,35 @@ class Zoom {
    * @param {style} X,Y and scale
    */
   setZoomStyles(style) {
-    const $imageWrap = this.core.getSlideItem(this.core.index).find(".lg-img-wrap").first();
-    const $image = this.core.getSlideItem(this.core.index).find(".lg-image").first();
-    const $dummyImage = this.core.outer.find(".lg-current .lg-dummy-img").first();
+    const $item = this.core.getSlideItem(this.core.index);
     this.scale = style.scale;
-    $image.css(
-      "transform",
-      "scale3d(" + style.scale + ", " + style.scale + ", 1)"
+    writeZoomPose(
+      $item.find(".lg-img-wrap").first().get(),
+      $item.find(".lg-image").first().get(),
+      this.core.outer.find(".lg-current .lg-dummy-img").first().get(),
+      style
     );
-    $dummyImage.css(
-      "transform",
-      "scale3d(" + style.scale + ", " + style.scale + ", 1)"
-    );
-    const transform = "translate3d(" + style.x + "px, " + style.y + "px, 0)";
-    $imageWrap.css("transform", transform);
   }
   /**
    * @param index - Index of the current slide
    * @param event - event will be available only if the function is called on clicking/taping the imags
    */
   setActualSize(index, event) {
-    if (this.zoomInProgress) {
+    const currentItem = this.core.galleryItems[this.core.index];
+    if (!currentItem.src || !this.hasImage()) {
       return;
     }
-    this.zoomInProgress = true;
-    const currentItem = this.core.galleryItems[this.core.index];
+    const velocity = this.stopZoomSpring();
+    if (this.core.touchAction === "zoomSwipe") {
+      this.core.touchAction = void 0;
+    }
     this.resetImageTranslate(index);
-    setTimeout(() => {
-      if (!currentItem.src || this.core.outer.hasClass("lg-first-slide-loading")) {
-        return;
-      }
-      const scale = this.getCurrentImageActualSizeScale();
-      const prevScale = this.scale;
-      if (this.core.outer.hasClass("lg-zoomed")) {
-        this.scale = 1;
-      } else {
-        this.scale = this.getScale(scale);
-      }
-      this.setPageCords(event);
-      this.beginZoom(this.scale);
-      this.zoomImage(this.scale, this.scale - prevScale, true, true);
-    }, 50);
-    setTimeout(() => {
-      this.core.outer.removeClass("lg-grabbing").addClass("lg-grab");
-    }, 60);
-    setTimeout(() => {
-      this.zoomInProgress = false;
-    }, ZOOM_TRANSITION_DURATION + 110);
+    const scale = this.getCurrentImageActualSizeScale();
+    const target = this.core.outer.hasClass("lg-zoomed") ? 1 : this.getScale(scale);
+    this.setPageCords(event);
+    this.beginZoom(target);
+    this.zoomImage(target, target - this.scale, true, true, velocity);
+    this.core.outer.removeClass("lg-grabbing").addClass("lg-grab");
   }
   getNaturalWidth(index) {
     const $image = this.core.getSlideItem(index).find(".lg-image").first();
@@ -644,14 +1131,21 @@ class Zoom {
     const $actualSize = this.core.getElementById("lg-actual-size");
     $actualSize.removeClass(this.settings.actualSizeIcons.zoomIn).addClass(this.settings.actualSizeIcons.zoomOut);
   }
-  // If true, zoomed - in else zoomed out
+  /**
+   * The state a toggle lands in, set as it starts: the chrome, the
+   * swipe and the actual-size button follow at once while the springs
+   * run. A zoom back to fit strips its styles when the springs rest
+   * (`resetZoom`), not here. Returns whether the toggle zooms in.
+   */
   beginZoom(scale) {
     this.core.outer.removeClass("lg-zoom-drag-transition lg-zoom-dragging");
     if (scale > 1) {
+      this.zoomIndex = this.core.index;
       this.core.outer.addClass("lg-zoomed");
       this.manageActualPixelClassNames();
     } else {
-      this.resetZoom();
+      this.core.outer.removeClass("lg-zoomed");
+      this.core.getElementById("lg-actual-size").removeClass(this.settings.actualSizeIcons.zoomOut).addClass(this.settings.actualSizeIcons.zoomIn);
     }
     return scale > 1;
   }
@@ -671,7 +1165,8 @@ class Zoom {
     }
     this.buildTemplates();
     this.enableZoomOnSlideItemLoad();
-    let tapped = null;
+    let tap;
+    let second;
     this.core.outer.on("dblclick.lg", (event) => {
       if (!this.$LG(event.target).hasClass("lg-image")) {
         return;
@@ -680,32 +1175,85 @@ class Zoom {
     });
     this.core.outer.on("touchstart.lg", (event) => {
       const $target = this.$LG(event.target);
-      if (event.touches.length === 1 && $target.hasClass("lg-image")) {
-        if (!tapped) {
-          tapped = setTimeout(() => {
-            tapped = null;
-          }, 300);
-        } else {
-          clearTimeout(tapped);
-          tapped = null;
-          event.preventDefault();
-          this.setActualSize(this.core.index, event);
-        }
+      if (event.touches.length !== 1 || !$target.hasClass("lg-image")) {
+        tap = void 0;
+        second = void 0;
+        return;
       }
+      const point = {
+        x: event.touches[0].pageX,
+        y: event.touches[0].pageY,
+        t: Date.now(),
+        moved: false,
+        lifted: false
+      };
+      if (isDoubleTap(tap, point)) {
+        tap = void 0;
+        second = point;
+        event.preventDefault();
+        return;
+      }
+      second = void 0;
+      tap = point;
+    });
+    this.core.outer.on("touchmove.lg", (event) => {
+      if (event.touches.length !== 1) {
+        return;
+      }
+      const { pageX, pageY } = event.touches[0];
+      if (tap && !tap.moved && tapHasMoved(tap, pageX, pageY)) {
+        tap.moved = true;
+      }
+      if (second && tapHasMoved(second, pageX, pageY)) {
+        second = void 0;
+      }
+    });
+    this.core.outer.on("touchend.lg", () => {
+      if (second) {
+        const done = second;
+        second = void 0;
+        if (completesDoubleTap(done, Date.now())) {
+          this.setActualSize(this.core.index, {
+            pageX: done.x,
+            pageY: done.y,
+            touches: []
+          });
+        }
+        return;
+      }
+      if (tap) {
+        tap.lifted = true;
+      }
+    });
+    this.core.outer.on("touchcancel.lg", () => {
+      tap = void 0;
+      second = void 0;
     });
     this.core.LGel.on(
       `${lGEvents.containerResize}.zoom ${lGEvents.rotateRight}.zoom ${lGEvents.rotateLeft}.zoom ${lGEvents.flipHorizontal}.zoom ${lGEvents.flipVertical}.zoom`,
-      () => {
+      (event) => {
+        var _a, _b;
+        if ((_a = event.detail) == null ? void 0 : _a.gesture) {
+          return;
+        }
         if (!this.core.lgOpened || !this.isImageSlide(this.core.index) || this.core.touchAction) {
           return;
         }
+        const toggle = (_b = this.run) == null ? void 0 : _b.toggle;
         this.stopZoomSpring();
+        this.caught = void 0;
         const _LGel = this.core.getSlideItem(this.core.index).find(".lg-img-wrap").first();
         this.top = 0;
         this.left = 0;
         this.setZoomEssentials();
         this.setZoomSwipeStyles(_LGel, { x: 0, y: 0 });
         this.positionChanged = true;
+        if (toggle) {
+          this.zoomTo(
+            { scale: toggle.target.scale, x: 0, y: 0 },
+            toggle.swap
+          );
+        }
       }
     );
     this.$LG(window).on(`scroll.lg.zoom.global${this.core.lgId}`, () => {
@@ -716,24 +1264,22 @@ class Zoom {
       if (!this.isImageSlide(this.core.index)) {
         return;
       }
-      let timeout = 0;
+      const velocity = this.stopZoomSpring();
       if (this.imageReset) {
         this.resetImageTranslate(this.core.index);
-        timeout = 50;
       }
-      setTimeout(() => {
-        let scale = this.scale - this.settings.scale;
-        if (scale < 1) {
-          scale = 1;
-        }
-        this.beginZoom(scale);
-        this.zoomImage(
-          scale,
-          -this.settings.scale,
-          true,
-          !this.settings.infiniteZoom
-        );
-      }, timeout);
+      let scale = this.scale - this.settings.scale;
+      if (scale < 1) {
+        scale = 1;
+      }
+      this.beginZoom(scale);
+      this.zoomImage(
+        scale,
+        -this.settings.scale,
+        true,
+        !this.settings.infiniteZoom,
+        velocity
+      );
     });
     this.core.getElementById("lg-zoom-in").on("click.lg", () => {
       this.zoomIn();
@@ -753,10 +1299,15 @@ class Zoom {
     this.core.LGel.on(
       `${lGEvents.afterSlide}.zoom`,
       (event) => {
-        const { prevIndex } = event.detail;
+        const { prevIndex, index } = event.detail;
+        if (index !== prevIndex && this.zoomIndex === index && (this.scale !== 1 || !!this.run || this.core.touchAction === "pinch")) {
+          this.stripZoomStyles(prevIndex);
+          this.resetImageTranslate(prevIndex);
+          this.setZoomEssentials();
+          return;
+        }
         this.scale = 1;
         this.positionChanged = false;
-        this.zoomInProgress = false;
         this.resetZoom(prevIndex);
         this.resetImageTranslate(prevIndex);
         if (this.isImageSlide(this.core.index)) {
@@ -769,12 +1320,12 @@ class Zoom {
     this.zoomSwipe();
     this.zoomableTimeout = false;
     this.positionChanged = false;
-    this.zoomInProgress = false;
   }
   zoomIn() {
     if (!this.isImageSlide(this.core.index)) {
       return;
     }
+    const velocity = this.stopZoomSpring();
     let scale = this.scale + this.settings.scale;
     if (!this.settings.infiniteZoom) {
       scale = this.getScale(scale);
@@ -784,31 +1335,47 @@ class Zoom {
       scale,
       Math.min(this.settings.scale, scale - this.scale),
       true,
-      !this.settings.infiniteZoom
+      !this.settings.infiniteZoom,
+      velocity
     );
   }
   // Reset zoom effect
   resetZoom(index) {
     this.stopZoomSpring();
+    this.caught = void 0;
     this.core.outer.removeClass("lg-zoomed lg-zoom-drag-transition");
     const $actualSize = this.core.getElementById("lg-actual-size");
-    const $item = this.core.getSlideItem(
-      index !== void 0 ? index : this.core.index
-    );
     $actualSize.removeClass(this.settings.actualSizeIcons.zoomOut).addClass(this.settings.actualSizeIcons.zoomIn);
-    $item.find(".lg-img-wrap").first().removeAttr("style");
-    $item.find(".lg-image").first().removeAttr("style");
+    this.stripZoomStyles(index !== void 0 ? index : this.core.index);
     this.scale = 1;
     this.left = 0;
     this.top = 0;
+    this.zoomIndex = -1;
     this.setPageCords();
   }
-  /** Stop a running release spring; state stays at its live values. */
+  /** Strip the zoom's inline styles (the wrap's pan, the image's scale) off a slide. */
+  stripZoomStyles(index) {
+    const $item = this.core.getSlideItem(index);
+    $item.find(".lg-img-wrap").first().removeAttr("style");
+    $item.find(".lg-image").first().removeAttr("style");
+  }
+  /**
+   * Stop a running spring; the image and the state hold the pose it
+   * had reached. Returns the velocity there (nothing without a run),
+   * so a toggle that interrupts the spring continues the motion. A
+   * toggle stopped this way is kept as caught: a tap resumes it.
+   */
   stopZoomSpring() {
-    if (this.cancelZoomSpring) {
-      this.cancelZoomSpring();
-      this.cancelZoomSpring = void 0;
+    const run = this.run;
+    if (!run) {
+      return void 0;
     }
+    this.run = void 0;
+    const elapsed = run.cancel();
+    const state = getZoomStateAt(run.tracks, elapsed);
+    run.write(state.pose);
+    this.caught = run.toggle;
+    return state.velocity;
   }
   /**
    * Any gesture end must leave the image inside its pan bounds: a tap
@@ -819,8 +1386,18 @@ class Zoom {
    * when already in bounds (the common tap).
    */
   settleIntoBounds() {
+    var _a;
+    const caught = this.caught;
+    if (caught) {
+      this.caught = void 0;
+      this.zoomTo(caught.target, caught.swap);
+      return;
+    }
+    if ((_a = this.run) == null ? void 0 : _a.toggle) {
+      return;
+    }
     this.setZoomEssentials();
-    const rect = this.core.getSlideItem(this.core.index).find(".lg-image").first().get().getBoundingClientRect();
+    const rect = this.getImageBox().rect;
     const actualSizeScale = this.getCurrentImageActualSizeScale();
     const targetScale = this.settings.infiniteZoom ? Math.max(this.scale, 1) : Math.min(Math.max(this.scale, 1), Math.max(actualSizeScale, 1));
     const sizeRatio = this.scale > 0 ? targetScale / this.scale : 1;
@@ -836,31 +1413,43 @@ class Zoom {
       return;
     }
     this.core.outer.addClass("lg-zoom-drag-transition lg-zoom-dragging");
-    this.stopZoomSpring();
-    this.cancelZoomSpring = runSprings(
+    this.runZoom(
       [
-        { from: this.scale, velocity: 0, target: targetScale },
-        { from: this.left, velocity: 0, target: targetX },
-        { from: this.top, velocity: 0, target: targetY }
+        __spreadProps(__spreadValues(__spreadValues({}, MOTION_SPRINGS.glide), SCALE_REST), {
+          from: this.scale,
+          velocity: 0,
+          target: targetScale
+        }),
+        __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+          from: this.left,
+          velocity: 0,
+          target: targetX
+        }),
+        __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+          from: this.top,
+          velocity: 0,
+          target: targetY
+        })
       ],
-      ([scale, x, y]) => {
-        this.left = x;
-        this.top = y;
-        this.setZoomStyles({ x, y, scale });
-      },
       () => {
-        this.cancelZoomSpring = void 0;
         this.core.outer.removeClass(
           "lg-zoom-dragging lg-zoom-drag-transition"
         );
         if (targetScale > 1 && targetScale >= Math.max(actualSizeScale, 1)) {
-          this.setZoomImageSize(0);
+          this.setZoomImageSize();
         }
       }
     );
   }
   getTouchDistance(e) {
     return getPointerDistance(
+      { x: e.touches[0].pageX, y: e.touches[0].pageY },
+      { x: e.touches[1].pageX, y: e.touches[1].pageY }
+    );
+  }
+  /** The finger line's angle, degrees, clockwise on screen. */
+  getTouchAngle(e) {
+    return getPointerAngle(
       { x: e.touches[0].pageX, y: e.touches[0].pageY },
       { x: e.touches[1].pageX, y: e.touches[1].pageY }
     );
@@ -895,13 +1484,9 @@ class Zoom {
     const rotateWrap = $image.closest(".lg-img-rotate");
     return getRotatedVisualSize(width, height, rotateWrap == null ? void 0 : rotateWrap.style.transform);
   }
-  clampPinchPan(pan, scale) {
-    const $image = this.core.getSlideItem(this.core.index).find(".lg-image").first().get();
-    const visual = this.getVisualImageSize(
-      $image,
-      $image.offsetWidth,
-      $image.offsetHeight
-    );
+  clampPinchPan(pan, scale, visual) {
+    const box = this.getImageBox();
+    visual = visual != null ? visual : this.getVisualImageSize(box.image, box.width, box.height);
     const bounds = getPanBounds(
       visual.width,
       visual.height,
@@ -925,15 +1510,28 @@ class Zoom {
     let maxGestureScale = 1;
     let lastMid = { x: 0, y: 0 };
     let midSamples = [];
-    let $item = this.core.getSlideItem(this.core.index);
+    let startVisual = { width: 0, height: 0 };
+    let gesture;
+    let gestureStart = { angle: 0, fit: 1 };
+    let twist;
+    let angleSamples = [];
+    let wasTwisted = false;
+    let freeUnderFitAtLock = false;
+    const onStage = (target) => target instanceof Node && this.core.$inner.get().contains(target);
     this.core.outer.on("touchstart.lg", (e) => {
-      $item = this.core.getSlideItem(this.core.index);
       if (!this.isImageSlide(this.core.index)) {
         return;
       }
       if (e.touches.length === 2) {
+        const fingerOnStage = (touch) => {
+          var _a;
+          return onStage((_a = touch.target) != null ? _a : e.target);
+        };
+        if (!fingerOnStage(e.touches[0]) || !fingerOnStage(e.touches[1])) {
+          return;
+        }
         e.preventDefault();
-        if (this.core.outer.hasClass("lg-first-slide-loading")) {
+        if (!this.hasImage()) {
           return;
         }
         this.stopZoomSpring();
@@ -946,8 +1544,26 @@ class Zoom {
         );
         this.setPageCords(e);
         this.resetImageTranslate(this.core.index);
+        gesture = this.core.rotateGesture;
+        const resting = gesture == null ? void 0 : gesture.begin(this.core.index);
+        if (resting) {
+          gestureStart = resting;
+        } else {
+          gesture = void 0;
+        }
+        const angle = this.getTouchAngle(e);
+        twist = startTwist(angle);
+        angleSamples = [{ x: angle, y: 0, t: Date.now() }];
+        wasTwisted = false;
         startMaxScale = this.getCurrentImageActualSizeScale();
+        const box = this.getImageBox();
+        startVisual = this.getVisualImageSize(
+          box.image,
+          box.width,
+          box.height
+        );
         this.core.touchAction = "pinch";
+        this.zoomIndex = this.core.index;
         startDist = this.getTouchDistance(e);
         maxGestureScale = initScale;
         lastMid = startMid;
@@ -955,22 +1571,42 @@ class Zoom {
       }
     });
     this.core.$inner.on("touchmove.lg", (e) => {
-      if (e.touches.length === 2 && this.core.touchAction === "pinch" && (this.$LG(e.target).hasClass("lg-item") || $item.get().contains(e.target))) {
+      if (e.touches.length === 2 && this.core.touchAction === "pinch" && onStage(e.target)) {
         e.preventDefault();
         const endDist = this.getTouchDistance(e);
         const distance = startDist - endDist;
-        if (!pinchStarted && Math.abs(distance) > 5) {
+        if (twist) {
+          twist = moveTwist(twist, this.getTouchAngle(e));
+          angleSamples = pushVelocitySample(angleSamples, {
+            x: twist.last,
+            y: 0,
+            t: Date.now()
+          });
+        }
+        const twisted = !!gesture && !!twist && twist.locked;
+        const closeArmed = this.core.settings.pinchToClose && this.core.settings.closable && maxGestureScale <= 1;
+        if (twisted && !wasTwisted) {
+          wasTwisted = true;
+          freeUnderFitAtLock = closeArmed;
+          startDist = endDist;
+          startMid = this.getPinchMidPoint(e);
+          startPan = { x: this.left, y: this.top };
+          initScale = this.scale;
+        }
+        if (!pinchStarted && (Math.abs(distance) > PINCH_SLOP || twisted)) {
           pinchStarted = true;
+          this.caught = void 0;
+          startDist = endDist;
+          startMid = this.getPinchMidPoint(e);
         }
         if (pinchStarted) {
-          const closeArmed = this.core.settings.pinchToClose && this.core.settings.closable && maxGestureScale <= 1;
           const _scale = getPinchScale(
             startDist,
             endDist,
             initScale,
             startMaxScale,
             this.settings.infiniteZoom,
-            closeArmed
+            twisted ? freeUnderFitAtLock : closeArmed
           );
           const scale = Math.round((_scale + Number.EPSILON) * 1e4) / 1e4;
           const mid = this.getPinchMidPoint(e);
@@ -980,124 +1616,183 @@ class Zoom {
             y: mid.y,
             t: Date.now()
           });
-          const pan = getPinchPan(
+          const delta = twisted ? getTwistDelta(twist) : 0;
+          if (twisted) {
+            gesture.move(delta);
+          }
+          const pan = getTwoFingerPan(
             mid,
             startMid,
             startPan,
             initScale,
-            scale
+            scale,
+            delta
           );
-          this.left = pan.x;
-          this.top = pan.y;
-          this.setZoomStyles({ x: pan.x, y: pan.y, scale });
+          const shown = scale > 1 && !twisted && this.containerRect.width > 0 && this.containerRect.height > 0 ? rubberBandPanToStage(
+            pan,
+            getPanBounds(
+              startVisual.width,
+              startVisual.height,
+              this.containerRect.width,
+              this.containerRect.height,
+              scale
+            ),
+            this.core.mediaContainerPosition.bottom,
+            this.containerRect.width,
+            this.containerRect.height
+          ) : pan;
+          this.left = shown.x;
+          this.top = shown.y;
+          this.setZoomStyles({ x: shown.x, y: shown.y, scale });
           maxGestureScale = Math.max(maxGestureScale, scale);
         }
       }
     });
-    this.core.$inner.on("touchend.lg", (e) => {
-      if (this.core.touchAction === "pinch" && (this.$LG(e.target).hasClass("lg-item") || $item.get().contains(e.target))) {
-        pinchStarted = false;
-        startDist = 0;
-        if (shouldCloseOnPinch({
-          scale: this.scale,
-          maxGestureScale,
-          pinchToClose: this.core.settings.pinchToClose,
-          closable: this.core.settings.closable
-        })) {
-          this.core.outer.removeClass("lg-zoom-dragging");
-          this.resetZoom();
-          this.core.closeGallery();
-        } else if (this.scale <= 1) {
-          this.core.outer.removeClass("lg-zoomed");
-          this.stopZoomSpring();
-          this.cancelZoomSpring = runSprings(
-            [
-              { from: this.scale, velocity: 0, target: 1 },
-              { from: this.left, velocity: 0, target: 0 },
-              { from: this.top, velocity: 0, target: 0 }
-            ],
-            ([scale, x, y]) => {
-              this.left = x;
-              this.top = y;
-              this.setZoomStyles({
-                x,
-                y,
-                scale
-              });
-            },
-            () => {
-              this.cancelZoomSpring = void 0;
-              this.core.outer.removeClass("lg-zoom-dragging");
-              this.resetZoom();
-            }
-          );
+    const endPinch = (cancelled) => {
+      const locked = pinchStarted;
+      pinchStarted = false;
+      startDist = 0;
+      if (cancelled) {
+        midSamples = [];
+      }
+      const twisted = !!gesture && !!twist && twist.locked;
+      let settled;
+      if (gesture) {
+        if (cancelled || !locked) {
+          gesture.cancel();
         } else {
-          const actualSizeScale = startMaxScale;
-          const targetScale = Math.min(
-            this.scale,
-            Math.max(actualSizeScale, 1)
-          );
-          const midVelocity = getWindowedVelocity(
-            midSamples,
-            Date.now()
-          );
-          const basePan = getPinchPan(
-            lastMid,
-            startMid,
-            startPan,
-            initScale,
-            targetScale
-          );
-          const glide = {
-            x: basePan.x + project(midVelocity.x),
-            y: basePan.y + project(midVelocity.y)
-          };
-          const pan = this.clampPinchPan(glide, targetScale);
-          this.positionChanged = true;
-          this.manageActualPixelClassNames();
-          this.core.outer.addClass("lg-zoomed");
-          this.stopZoomSpring();
-          this.cancelZoomSpring = runSprings(
-            [
-              {
-                from: this.scale,
-                velocity: 0,
-                target: targetScale
-              },
-              {
-                from: this.left,
-                velocity: midVelocity.x,
-                target: pan.x,
-                dampingRatio: pan.x !== glide.x ? SPRING_BOUNCE_DAMPING : 1
-              },
-              {
-                from: this.top,
-                velocity: midVelocity.y,
-                target: pan.y,
-                dampingRatio: pan.y !== glide.y ? SPRING_BOUNCE_DAMPING : 1
-              }
-            ],
-            ([scale, x, y]) => {
-              this.left = x;
-              this.top = y;
-              this.setZoomStyles({
-                x,
-                y,
-                scale
-              });
-            },
-            () => {
-              this.cancelZoomSpring = void 0;
-              this.core.outer.removeClass(
-                "lg-zoom-dragging lg-zoom-drag-transition"
-              );
-              if (targetScale >= actualSizeScale) {
-                this.setZoomImageSize(0);
-              }
-            }
+          settled = gesture.end(
+            twisted ? getTwistDelta(twist) : 0,
+            twisted ? getWindowedVelocity(angleSamples, Date.now()).x : 0
           );
         }
+      }
+      const turn = settled ? settled.angle - gestureStart.angle : 0;
+      const fitRatio = settled ? settled.fit / (gestureStart.fit || 1) : 1;
+      const settledVisual = settled ? (() => {
+        const box = this.getImageBox();
+        return getRotatedVisualSizeFor(
+          box.width,
+          box.height,
+          settled.angle,
+          settled.fit
+        );
+      })() : void 0;
+      gesture = void 0;
+      twist = void 0;
+      angleSamples = [];
+      const held = this.caught;
+      if (!locked && held) {
+        this.caught = void 0;
+        this.beginZoom(held.target.scale);
+        this.zoomTo(held.target, held.swap);
         this.core.touchAction = void 0;
+        return;
+      }
+      if (!cancelled && shouldCloseOnPinch({
+        scale: this.scale,
+        maxGestureScale,
+        pinchToClose: this.core.settings.pinchToClose,
+        closable: this.core.settings.closable,
+        twisted
+      })) {
+        this.core.outer.removeClass("lg-zoom-dragging");
+        this.core.closeGalleryFrom(
+          this.getPose(),
+          getWindowedVelocity(midSamples, Date.now())
+        );
+      } else if (this.scale <= 1) {
+        this.core.outer.removeClass("lg-zoomed");
+        this.runZoom(
+          [
+            __spreadProps(__spreadValues(__spreadValues({}, MOTION_SPRINGS.glide), SCALE_REST), {
+              from: this.scale,
+              velocity: 0,
+              target: 1
+            }),
+            __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+              from: this.left,
+              velocity: 0,
+              target: 0
+            }),
+            __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+              from: this.top,
+              velocity: 0,
+              target: 0
+            })
+          ],
+          () => {
+            this.core.outer.removeClass("lg-zoom-dragging");
+            this.resetZoom();
+          }
+        );
+      } else {
+        const actualSizeScale = startMaxScale;
+        const targetScale = Math.min(
+          this.scale,
+          Math.max(actualSizeScale, 1)
+        );
+        const midVelocity = getWindowedVelocity(midSamples, Date.now());
+        const basePan = getTwoFingerPan(
+          lastMid,
+          startMid,
+          startPan,
+          initScale,
+          targetScale * fitRatio,
+          turn
+        );
+        const glide = {
+          x: basePan.x + project(midVelocity.x),
+          y: basePan.y + project(midVelocity.y)
+        };
+        const pan = this.clampPinchPan(
+          glide,
+          targetScale,
+          settledVisual
+        );
+        this.positionChanged = true;
+        this.manageActualPixelClassNames();
+        this.core.outer.addClass("lg-zoomed");
+        this.runZoom(
+          [
+            __spreadProps(__spreadValues(__spreadValues({}, MOTION_SPRINGS.glide), SCALE_REST), {
+              from: this.scale,
+              velocity: 0,
+              target: targetScale
+            }),
+            __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+              from: this.left,
+              velocity: midVelocity.x,
+              target: pan.x,
+              dampingRatio: pan.x !== glide.x ? SPRING_BOUNCE_DAMPING : 1
+            }),
+            __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
+              from: this.top,
+              velocity: midVelocity.y,
+              target: pan.y,
+              dampingRatio: pan.y !== glide.y ? SPRING_BOUNCE_DAMPING : 1
+            })
+          ],
+          () => {
+            this.core.outer.removeClass(
+              "lg-zoom-dragging lg-zoom-drag-transition"
+            );
+            if (targetScale >= actualSizeScale) {
+              this.setZoomImageSize();
+            }
+          }
+        );
+      }
+      this.core.touchAction = void 0;
+    };
+    this.core.$inner.on("touchend.lg", (e) => {
+      if (this.core.touchAction === "pinch" && onStage(e.target)) {
+        endPinch(false);
+      }
+    });
+    this.core.$inner.on("touchcancel.lg", () => {
+      if (this.core.touchAction === "pinch") {
+        endPinch(true);
       }
     });
   }
@@ -1111,6 +1806,34 @@ class Zoom {
       allowY,
       possibleSwipeCords
     );
+    const caught = this.caught;
+    if (caught) {
+      this.caught = void 0;
+      const scale = caught.target.scale;
+      const glide = {
+        x: allowX ? current.x + project(velocity.x) : this.left,
+        y: allowY ? current.y + project(velocity.y) : this.top
+      };
+      const pan = scale > 1 ? this.clampPinchPan(
+        getPointZoomPan(
+          { x: 0, y: 0 },
+          glide,
+          this.scale,
+          scale
+        ),
+        scale
+      ) : { x: 0, y: 0 };
+      this.left = current.x;
+      this.top = current.y;
+      this.positionChanged = true;
+      this.beginZoom(scale);
+      this.zoomTo({ scale, x: pan.x, y: pan.y }, caught.swap, {
+        scale: 0,
+        x: velocity.x,
+        y: velocity.y
+      });
+      return;
+    }
     const clampAxis = (value, min, max) => Math.min(Math.max(value, max), min);
     const targetX = allowX ? clampAxis(
       current.x + project(velocity.x),
@@ -1133,29 +1856,27 @@ class Zoom {
       return;
     }
     this.core.outer.addClass("lg-zoom-dragging");
-    this.stopZoomSpring();
-    this.cancelZoomSpring = runSprings(
+    this.runZoom(
       [
-        {
+        __spreadProps(__spreadValues(__spreadValues({}, MOTION_SPRINGS.glide), SCALE_REST), {
+          from: this.scale,
+          velocity: 0,
+          target: this.scale
+        }),
+        __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
           from: current.x,
           velocity: velocity.x,
           target: targetX,
           dampingRatio: targetX !== current.x + project(velocity.x) ? SPRING_BOUNCE_DAMPING : 1
-        },
-        {
+        }),
+        __spreadProps(__spreadValues({}, MOTION_SPRINGS.glide), {
           from: current.y,
           velocity: velocity.y,
           target: targetY,
           dampingRatio: targetY !== current.y + project(velocity.y) ? SPRING_BOUNCE_DAMPING : 1
-        }
+        })
       ],
-      ([x, y]) => {
-        this.left = x;
-        this.top = y;
-        this.setZoomSwipeStyles(_LGel, { x, y });
-      },
       () => {
-        this.cancelZoomSpring = void 0;
         this.core.outer.removeClass(
           "lg-zoom-dragging lg-zoom-drag-transition"
         );
@@ -1167,11 +1888,15 @@ class Zoom {
     if (allowY) {
       distance.y = this.top + (endCoords.y - startCoords.y);
       if (this.isBeyondPossibleTop(distance.y, possibleSwipeCords.minY)) {
-        const diffMinY = possibleSwipeCords.minY - distance.y;
-        distance.y = possibleSwipeCords.minY - diffMinY / 6;
+        distance.y = possibleSwipeCords.minY + getRubberBand(
+          distance.y - possibleSwipeCords.minY,
+          this.containerRect.height
+        );
       } else if (this.isBeyondPossibleBottom(distance.y, possibleSwipeCords.maxY)) {
-        const diffMaxY = distance.y - possibleSwipeCords.maxY;
-        distance.y = possibleSwipeCords.maxY + diffMaxY / 6;
+        distance.y = possibleSwipeCords.maxY + getRubberBand(
+          distance.y - possibleSwipeCords.maxY,
+          this.containerRect.height
+        );
       }
     } else {
       distance.y = this.top;
@@ -1179,11 +1904,15 @@ class Zoom {
     if (allowX) {
       distance.x = this.left + (endCoords.x - startCoords.x);
       if (this.isBeyondPossibleLeft(distance.x, possibleSwipeCords.minX)) {
-        const diffMinX = possibleSwipeCords.minX - distance.x;
-        distance.x = possibleSwipeCords.minX - diffMinX / 6;
+        distance.x = possibleSwipeCords.minX + getRubberBand(
+          distance.x - possibleSwipeCords.minX,
+          this.containerRect.width
+        );
       } else if (this.isBeyondPossibleRight(distance.x, possibleSwipeCords.maxX)) {
-        const difMaxX = distance.x - possibleSwipeCords.maxX;
-        distance.x = possibleSwipeCords.maxX + difMaxX / 6;
+        distance.x = possibleSwipeCords.maxX + getRubberBand(
+          distance.x - possibleSwipeCords.maxX,
+          this.containerRect.width
+        );
       }
     } else {
       distance.x = this.left;
@@ -1207,8 +1936,7 @@ class Zoom {
     return this.core.getSlideType(currentItem) === "image";
   }
   getPossibleSwipeDragCords(scale) {
-    const $image = this.core.getSlideItem(this.core.index).find(".lg-image").first();
-    const imgRect = $image.get().getBoundingClientRect();
+    const imgRect = this.getImageBox().rect;
     let imageHeight = imgRect.height;
     let imageWidth = imgRect.width;
     if (scale) {
@@ -1278,16 +2006,24 @@ class Zoom {
           y: endCoords.y,
           t: Date.now()
         });
-        const distance = this.getZoomSwipeCords(
-          startCoords,
-          endCoords,
-          allowX,
-          allowY,
-          possibleSwipeCords
-        );
-        if (Math.abs(endCoords.x - startCoords.x) > 15 || Math.abs(endCoords.y - startCoords.y) > 15) {
+        if (!isMoved && (Math.abs(endCoords.x - startCoords.x) > ZOOM_SWIPE_SLOP || Math.abs(endCoords.y - startCoords.y) > ZOOM_SWIPE_SLOP)) {
           isMoved = true;
-          this.setZoomSwipeStyles(_LGel, distance);
+          startCoords = {
+            x: startCoords.x + clampSlop(endCoords.x - startCoords.x),
+            y: startCoords.y + clampSlop(endCoords.y - startCoords.y)
+          };
+        }
+        if (isMoved) {
+          this.setZoomSwipeStyles(
+            _LGel,
+            this.getZoomSwipeCords(
+              startCoords,
+              endCoords,
+              allowX,
+              allowY,
+              possibleSwipeCords
+            )
+          );
         }
       }
     });
@@ -1309,6 +2045,22 @@ class Zoom {
           getWindowedVelocity(samples, Date.now())
         );
       }
+    });
+    this.core.$inner.on("touchcancel.lg", () => {
+      if (this.core.touchAction !== "zoomSwipe") {
+        return;
+      }
+      this.core.touchAction = void 0;
+      this.core.outer.removeClass("lg-zoom-dragging");
+      if (!isMoved) {
+        this.settleIntoBounds();
+        return;
+      }
+      isMoved = false;
+      this.touchendZoom(startCoords, endCoords, allowX, allowY, {
+        x: 0,
+        y: 0
+      });
     });
   }
   zoomDrag() {
@@ -1387,6 +2139,8 @@ class Zoom {
           this.settleIntoBounds();
         }
         isMoved = false;
+      } else if (this.caught) {
+        this.settleIntoBounds();
       }
       this.core.outer.removeClass("lg-grabbing").addClass("lg-grab");
     });
@@ -1396,7 +2150,6 @@ class Zoom {
       this.resetImageTranslate(this.core.index);
     }
     this.resetZoom();
-    this.zoomInProgress = false;
   }
   destroy() {
     this.$LG(window).off(`.lg.zoom.global${this.core.lgId}`);
