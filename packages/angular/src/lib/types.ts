@@ -76,8 +76,9 @@ export interface LgEventMap {
     autoplayStart: { index: number };
     autoplay: { index: number };
     autoplayStop: { index: number };
-    rotateLeft: { rotate: number };
-    rotateRight: { rotate: number };
+    /** `gesture` is true when a two-finger twist turned the photo. */
+    rotateLeft: { rotate: number; gesture?: boolean };
+    rotateRight: { rotate: number; gesture?: boolean };
     flipHorizontal: { flipHorizontal: number };
     flipVertical: { flipVertical: number };
 }

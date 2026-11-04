@@ -14,8 +14,10 @@ import {
 } from '@angular/core';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
 import {
+    MOTION_SPRINGS,
     getFacadePoster,
     getSlideType,
+    getSpringSettleTime,
     getVideoInfo,
     getVimeoEmbedUrl,
     getWistiaEmbedUrl,
@@ -146,13 +148,15 @@ type VideoResolved = VideoSettings & {
                 allowfullscreen
                 frameborder="0"
                 [attr.title]="mediaTitle()"
-                (load)="onMediaReady()"
+                (load)="onMediaReady($event)"
+                (error)="onMediaReady()"
             ></iframe>
             } @else if (html5()) {
             <video
                 #media
                 class="lg-video-object lg-html5"
                 (loadedmetadata)="onMediaReady()"
+                (error)="onMediaReady()"
                 (ended)="onVideoEnded()"
                 (pointerdown)="$event.stopPropagation()"
             >
@@ -171,7 +175,7 @@ type VideoResolved = VideoSettings & {
                 />
                 } Your browser does not support HTML5 video.
             </video>
-            } } @if (!activated() && hasPoster() && !holdPoster()) {
+            } } @if (!posterGone() && hasPoster() && !holdPoster()) {
             <button
                 type="button"
                 class="lg-video-poster-wrap"
@@ -302,11 +306,25 @@ export class LgVideoSlideComponent {
     protected readonly showPlayer = computed(
         () => this.activated() || !this.hasPoster(),
     );
+    // The facade waits for the player (iframe `load`, html5
+    // `loadedmetadata`, or an error) before the poster goes, so nothing
+    // dark shows between the two; the poster then stays through the
+    // crossfade and leaves once it is over.
+    protected readonly ready = signal(false);
+    protected readonly posterGone = signal(false);
+    protected readonly loaded = computed(
+        () => this.activated() && (!this.hasPoster() || this.ready()),
+    );
+    private posterGoneTimer: ReturnType<typeof setTimeout> | null = null;
     protected readonly contClasses = computed(() => {
         const info = this.info();
         return [
             info ? providerClass(info) : '',
-            this.showPlayer() ? 'lg-video-loaded' : '',
+            this.activated() && this.hasPoster() ? 'lg-has-video' : '',
+            this.loaded() ? 'lg-video-loaded' : '',
+            this.activated() && this.hasPoster() && !this.ready()
+                ? 'lg-video-loading'
+                : '',
         ]
             .filter(Boolean)
             .join(' ');
@@ -402,7 +420,20 @@ export class LgVideoSlideComponent {
                 }, 300);
             });
         });
+        // The poster stays through the crossfade and leaves once it is over.
+        effect(() => {
+            if (!this.loaded() || this.posterGone() || this.posterGoneTimer) {
+                return;
+            }
+            this.posterGoneTimer = setTimeout(() => {
+                this.posterGoneTimer = null;
+                this.posterGone.set(true);
+            }, getSpringSettleTime(MOTION_SPRINGS.snap) + 50);
+        });
         inject(DestroyRef).onDestroy(() => {
+            if (this.posterGoneTimer) {
+                clearTimeout(this.posterGoneTimer);
+            }
             if (this.dummyDropTimer !== null) {
                 clearTimeout(this.dummyDropTimer);
             }
@@ -549,7 +580,15 @@ export class LgVideoSlideComponent {
         this.control('play');
     }
 
-    protected onMediaReady(): void {
+    protected onMediaReady(event?: Event): void {
+        // The iframe is inserted before its `[src]` binding lands and
+        // fires a `load` for about:blank at once; the player's own load
+        // comes with the src in place.
+        const target = event?.target as HTMLIFrameElement | null | undefined;
+        if (target?.tagName === 'IFRAME' && !target.getAttribute('src')) {
+            return;
+        }
+        this.ready.set(true);
         if (this.pendingPlay) {
             this.pendingPlay = false;
             this.control('play');

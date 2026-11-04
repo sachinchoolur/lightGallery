@@ -7,6 +7,7 @@ import {
     type TemplateRef,
 } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { startMotionLab } from '../../../dev-vanilla/motion-lab';
 import {
     LgCaptionDirective,
     LgGalleryComponent,
@@ -56,6 +57,9 @@ const TRANSITION_MODES: GalleryMode[] = [
     'lg-soft-zoom',
     'lg-scale-up',
     'lg-slide-skew',
+    'lg-parallax',
+    'lg-stack',
+    'lg-wipe',
 ];
 
 const picsum = (id: number, w: number, h: number): string =>
@@ -114,6 +118,17 @@ const ITEMS: LgGalleryItem[] = SOURCES.map(({ id, title, portrait }) => {
 // Video matrix for device passes: YouTube (endpoint poster), Vimeo with
 // an explicit poster, posterless Vimeo/Wistia (thumb-fallback facades)
 // and a self-hosted HTML5 file.
+/** Where the autoplay scenario's drift goes on each photo. */
+const FOCAL_POINTS = [
+    { x: 0.5, y: 0.35 },
+    { x: 0.3, y: 0.5 },
+    { x: 0.65, y: 0.4 },
+    { x: 0.5, y: 0.6 },
+];
+const AUTOPLAY_ITEMS: LgGalleryItem[] = ITEMS.slice(0, 4).map(
+    (item, index) => ({ ...item, focalPoint: FOCAL_POINTS[index] }),
+);
+
 const VIDEO_ITEMS: LgGalleryItem[] = [
     {
         src: 'https://www.youtube.com/watch?v=EIUJfXk3_3w',
@@ -187,6 +202,11 @@ const SCENARIOS = [
         id: 'images',
         title: 'Images',
         note: 'Plain grid — thumbnails + zoom defaults, srcset ladder.',
+    },
+    {
+        id: 'autoplay',
+        title: 'Autoplay',
+        note: 'Slideshow with Ken Burns: each photo drifts toward its focal point through the dwell; a drag eases it back.',
     },
     {
         id: 'origin-crop',
@@ -282,6 +302,16 @@ const readHash = (): ScenarioId => {
         <lg-gallery [features]="imagesFeatures">
             <div class="demo-grid">
                 @for (item of items; track item.src) {
+                <a [href]="item.src" [lgGalleryItem]="item">
+                    <img [src]="item.thumb" [alt]="item.alt" />
+                </a>
+                }
+            </div>
+        </lg-gallery>
+        } @case ('autoplay') {
+        <lg-gallery [features]="autoplayFeatures">
+            <div class="demo-grid">
+                @for (item of autoplayItems; track item.src) {
                 <a [href]="item.src" [lgGalleryItem]="item">
                     <img [src]="item.thumb" [alt]="item.alt" />
                 </a>
@@ -531,6 +561,15 @@ class DemoRoot {
     );
 
     readonly imagesFeatures = [withThumbnail(), withZoom()];
+    readonly autoplayFeatures = [
+        withThumbnail(),
+        withAutoplay({
+            slideShowAutoplay: true,
+            slideShowInterval: 3000,
+            kenBurns: true,
+        }),
+    ];
+    readonly autoplayItems = AUTOPLAY_ITEMS;
     readonly originCropFeatures = [
         withThumbnail(),
         withZoom(),
@@ -621,6 +660,9 @@ class DemoRoot {
         this.dynCount.update((count) => Math.max(count - 1, 1));
     }
 }
+
+// `?motion=lab`: slow motion and a HUD over any scenario.
+startMotionLab();
 
 void bootstrapApplication(DemoRoot, {
     providers: [provideZonelessChangeDetection()],

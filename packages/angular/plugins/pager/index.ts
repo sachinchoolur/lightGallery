@@ -1,12 +1,20 @@
 import {
+    afterNextRender,
     ChangeDetectionStrategy,
     Component,
     computed,
     DestroyRef,
+    effect,
+    ElementRef,
     inject,
     signal,
+    viewChild,
 } from '@angular/core';
-import { LG_PLUGIN_CONTEXT, type LgFeature } from '@lightgallery/angular';
+import {
+    LG_PLUGIN_CONTEXT,
+    createWormDriver,
+    type LgFeature,
+} from '@lightgallery/angular';
 
 /** Pager feature (2.x `lg-pager`): dot navigation with thumb popovers. */
 
@@ -25,6 +33,7 @@ export const pagerSettings: PagerSettings = {
     template: `
         @if (settings().pager) {
         <div
+            #row
             class="lg-pager-outer"
             [class.lg-pager-hover]="hover()"
             (mouseover)="onMouseOver()"
@@ -47,6 +56,14 @@ export const pagerSettings: PagerSettings = {
                 </div>
             </span>
             }
+            <!-- The active mark: a capsule that stretches toward the
+                 neighbour with the navigation's travel and contracts on
+                 arrival. Styles only, per frame, no change detection. -->
+            <span #worm class="lg-pager-worm" aria-hidden="true"
+                ><i class="lg-pager-worm-cap"></i
+                ><i class="lg-pager-worm-body"></i
+                ><i class="lg-pager-worm-cap"></i
+            ></span>
         </div>
         }
     `,
@@ -61,9 +78,50 @@ export class LgPagerListComponent {
     );
     protected readonly hover = signal(false);
     private hoverTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly rowEl = viewChild<ElementRef<HTMLDivElement>>('row');
+    private readonly wormEl = viewChild<ElementRef<HTMLSpanElement>>('worm');
+    // The dots are measured once the row is on screen.
+    private readonly worm = createWormDriver({
+        el: () => this.wormEl()?.nativeElement ?? null,
+        row: () => this.rowEl()?.nativeElement ?? null,
+        motion: () => this.ctx.settings().motion,
+    });
+    private measureTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly landWorm = () => {
+        this.worm.invalidate();
+        if (!this.ctx.travelInProgress()) {
+            this.worm.paint(this.ctx.state().currentIndex);
+        }
+    };
 
     constructor() {
+        const unsubscribePosition = this.ctx.subscribePosition((travel) =>
+            this.worm.onTravel(travel),
+        );
+        afterNextRender(() => {
+            window.addEventListener('resize', this.landWorm);
+        });
+        // The capsule lands on the current dot outside a travel; the row
+        // is measured again once the container is visible.
+        effect(() => {
+            this.currentIndex();
+            this.ctx.items();
+            this.wormEl();
+            const open = this.ctx.state().open;
+            this.landWorm();
+            if (this.measureTimer !== null) {
+                clearTimeout(this.measureTimer);
+            }
+            if (open) {
+                this.measureTimer = setTimeout(this.landWorm, 50);
+            }
+        });
         inject(DestroyRef).onDestroy(() => {
+            unsubscribePosition();
+            window.removeEventListener('resize', this.landWorm);
+            if (this.measureTimer !== null) {
+                clearTimeout(this.measureTimer);
+            }
             if (this.hoverTimer !== null) {
                 clearTimeout(this.hoverTimer);
             }

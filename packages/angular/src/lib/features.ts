@@ -6,6 +6,7 @@ import {
     type Type,
 } from '@angular/core';
 import type {
+    IndicatorTravel,
     CoreSettings,
     FractionRect,
     GalleryAction,
@@ -13,6 +14,8 @@ import type {
     ImageSize,
     RectLike,
     TypedEmitter,
+    OriginPose,
+    RotateGesture,
 } from '@lightgallery/headless';
 
 import type { LgIconDirective } from './icons';
@@ -56,8 +59,21 @@ export interface OriginFlightInput {
 export interface OriginFlightOverride {
     /** The slide's transform on the trigger. */
     transform: string;
+    /**
+     * The numbers behind `transform`: with them the flight runs on the
+     * gallery's springs; without them it runs as a CSS transition.
+     */
+    pose?: OriginPose;
     /** Transforms for a `slidesWrapper`'s outer and inner boxes. */
     boxes?: { outer: string; inner: string };
+    /**
+     * The numbers behind `boxes`: each box's shift at the crop, px, which
+     * a spring flight animates with the slide.
+     */
+    boxShifts?: {
+        outer: { x: number; y: number };
+        inner: { x: number; y: number };
+    };
     /** The part of the image the flight's dummy covers (default: whole). */
     region?: FractionRect;
     /** Source of the flight's dummy when the gallery has none. */
@@ -108,6 +124,13 @@ export interface LgPluginContext {
     };
     events: TypedEmitter<LgEventMap>;
     gestureLock: LgGestureSeam;
+    /**
+     * The two-finger twist the rotate feature offers the zoom feature's
+     * pinch (`pinchToRotate`): the current slide's wrapper sets it while
+     * it shows, the pinch reads it when the second finger lands.
+     * Features never import each other.
+     */
+    rotateGesture: { current: RotateGesture | null };
     layout: LgFeatureLayout;
     refs: LgFeatureRefs;
     emit<K extends keyof LgEventMap>(name: K, detail: LgEventMap[K]): void;
@@ -121,6 +144,15 @@ export interface LgPluginContext {
     getDummySrc(index: number): string | null;
     /** The gallery's `<ng-template lgIcon>` slot, for feature buttons. */
     icons?: Signal<LgIconDirective | undefined>;
+    /**
+     * Watch the navigation's travel frame by frame: a drag, a flight and
+     * the rest after them (the thumbnail ring and the pager read it).
+     * Returns the function that stops watching. Listeners write styles
+     * only; no change detection runs.
+     */
+    subscribePosition(listener: (travel: IndicatorTravel) => void): () => void;
+    /** Whether a drag or a flight is moving the slides right now. */
+    travelInProgress(): boolean;
 }
 
 export const LG_PLUGIN_CONTEXT = new InjectionToken<LgPluginContext>(

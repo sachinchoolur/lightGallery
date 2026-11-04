@@ -16,6 +16,8 @@ const ITEMS: LgGalleryItem[] = [
 ];
 
 const SPEED = 400;
+// A press flies the slides on a spring; this is past its rest.
+const FLIGHT_SETTLE = 700;
 
 /**
  * Change-detection probe: `ngDoCheck` runs on
@@ -307,8 +309,14 @@ describe('LgGesturesDirective', () => {
 
         firePointer(window, 'pointerup', { x: 200, y: 460 });
         await flush(fixture);
+        // The release flings the slide home on springs: the backdrop
+        // follows the flight instead of snapping, then everything is
+        // returned once the springs rest and the close finishes.
+        expect(Number(backdrop.style.opacity)).toBeLessThan(1);
+        expect(item.style.transform).toContain('scale3d');
+        vi.advanceTimersByTime(2000);
+        await flush(fixture);
         expect(backdrop.style.opacity).toBe('');
-        await advance(fixture, 550);
         expect(query('.lg-container.lg-show')).toBeNull();
     });
 
@@ -428,6 +436,129 @@ describe('LgGesturesDirective', () => {
         expect(outer.classList.contains('lg-slide')).toBe(false);
     });
 
+    it('moves the parallax frame with the finger and its photo at half speed, home at rest', async () => {
+        // lg-parallax: the slide frame is pinned to the finger and the
+        // photo wrap inside counters half of it; the neighbour's photo
+        // rests half a width toward the centre. At rest the wraps go
+        // back to the stylesheet with the slides.
+        const fixture = TestBed.createComponent(GestureHost);
+        fixture.componentInstance.mode.set('lg-parallax');
+        await openAndLoad(fixture);
+        const item = currentSlide();
+        Object.defineProperty(item, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        const wrap = item.querySelector<HTMLElement>('.lg-img-wrap')!;
+        expect(wrap).not.toBeNull();
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        await flush(fixture);
+        const next = query('.lg-item.lg-next-slide')!;
+        const nextWrap = next.querySelector<HTMLElement>('.lg-img-wrap')!;
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        expect(item.style.transform).toBe('translate3d(-10%, 0%, 0)');
+        expect(wrap.style.transform).toBe('translate3d(5%, 0%, 0)');
+        expect(next.style.transform).toBe('translate3d(90%, 0%, 0)');
+        expect(nextWrap.style.transform).toBe('translate3d(-45%, 0%, 0)');
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-slide')).toBe(false);
+
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointerup', { x: 120, y: 100 });
+        await flush(fixture);
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
+
+        await advance(fixture, 2000);
+        expect(item.style.transform).toBe('');
+        expect(wrap.style.transform).toBe('');
+        expect(next.style.transform).toBe('');
+        expect(nextWrap.style.transform).toBe('');
+    });
+
+    it('wipes the next photo in behind a lit cut in lg-wipe, the photo still, home at rest', async () => {
+        // lg-wipe: the next card is a window pinned to the finger whose
+        // photo wrap counters all of its travel; the cut's edge is lit
+        // through --lg-shade. The current photo drifts and dims in
+        // place, its wrap at the identity. At rest every inline style
+        // is gone, wraps and edge with it.
+        const fixture = TestBed.createComponent(GestureHost);
+        fixture.componentInstance.mode.set('lg-wipe');
+        await openAndLoad(fixture);
+        const item = currentSlide();
+        Object.defineProperty(item, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        const wrap = item.querySelector<HTMLElement>('.lg-img-wrap')!;
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        await flush(fixture);
+        const next = query('.lg-item.lg-next-slide')!;
+        const nextWrap = next.querySelector<HTMLElement>('.lg-img-wrap')!;
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        expect(item.style.transform).toBe('translate3d(-1.5%, 0%, 0)');
+        expect(item.style.opacity).toBe('0.96');
+        expect(wrap.style.transform).toBe('translate3d(0%, 0%, 0)');
+        expect(item.style.getPropertyValue('--lg-shade')).toBe('0');
+        expect(next.style.transform).toBe('translate3d(90%, 0%, 0)');
+        expect(nextWrap.style.transform).toBe('translate3d(-90%, 0%, 0)');
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('1');
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-slide')).toBe(false);
+
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointerup', { x: 120, y: 100 });
+        await flush(fixture);
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
+
+        await advance(fixture, 2000);
+        expect(item.style.transform).toBe('');
+        expect(wrap.style.transform).toBe('');
+        expect(next.style.transform).toBe('');
+        expect(nextWrap.style.transform).toBe('');
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('');
+    });
+
+    it('slides the next card over the current one in lg-stack, shade and all, home at rest', async () => {
+        // lg-stack: the next card is pinned to the finger and casts the
+        // edge shade (the --lg-shade property the stylesheet draws from);
+        // the current card drifts, shrinks and dims toward its covered
+        // rest. At rest every inline style is gone, the shade with it.
+        const fixture = TestBed.createComponent(GestureHost);
+        fixture.componentInstance.mode.set('lg-stack');
+        await openAndLoad(fixture);
+        const item = currentSlide();
+        Object.defineProperty(item, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        await flush(fixture);
+        const next = query('.lg-item.lg-next-slide')!;
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        expect(item.style.transform).toBe(
+            'scale3d(0.994, 0.994, 1) translate3d(-2.2%, 0%, 0)',
+        );
+        expect(item.style.opacity).toBe('0.95');
+        expect(item.style.getPropertyValue('--lg-shade')).toBe('0');
+        expect(next.style.transform).toBe(
+            'scale3d(1, 1, 1) translate3d(90%, 0%, 0)',
+        );
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('0.3');
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-slide')).toBe(false);
+
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointerup', { x: 120, y: 100 });
+        await flush(fixture);
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
+
+        await advance(fixture, 2000);
+        expect(item.style.transform).toBe('');
+        expect(item.style.getPropertyValue('--lg-shade')).toBe('');
+        expect(next.style.transform).toBe('');
+        expect(next.style.getPropertyValue('--lg-shade')).toBe('');
+    });
+
     it('renders a mode removed in 3.1 as lg-slide and warns once', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const fixture = TestBed.createComponent(GestureHost);
@@ -454,21 +585,24 @@ describe('LgGesturesDirective', () => {
         outer.dispatchEvent(
             new WheelEvent('wheel', { deltaY: 100, cancelable: true }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
 
         // Within the 1000ms throttle window: ignored.
         outer.dispatchEvent(
             new WheelEvent('wheel', { deltaY: 100, cancelable: true }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
 
         await advance(fixture, 1100);
         outer.dispatchEvent(
             new WheelEvent('wheel', { deltaY: -100, cancelable: true }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('1');
     });
 
@@ -479,14 +613,16 @@ describe('LgGesturesDirective', () => {
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'ArrowRight' }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
 
-        await advance(fixture, SPEED + 100);
+        await advance(fixture, FLIGHT_SETTLE);
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'ArrowLeft' }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('1');
     });
 
@@ -500,14 +636,16 @@ describe('LgGesturesDirective', () => {
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'ArrowLeft' }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
 
-        await advance(fixture, SPEED + 100);
+        await advance(fixture, FLIGHT_SETTLE);
         document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'ArrowRight' }),
         );
-        await flush(fixture);
+        // The index commits at the flight's midpoint, a few frames in.
+        await advance(fixture, 150);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('1');
     });
 
@@ -531,5 +669,300 @@ describe('LgGesturesDirective', () => {
         // A stray move after destroy must be a no-op, not an error.
         firePointer(window, 'pointermove', { x: 100, y: 100 });
         expect(query('.lg-container')).toBeNull();
+    });
+});
+
+describe('catch mid-flight', () => {
+    // A press flies the slides on the position engine; the finger can
+    // land on the flight and drag it on or back from where it is.
+    const widen = (): void => {
+        document.querySelectorAll<HTMLElement>('.lg-item').forEach((item) => {
+            Object.defineProperty(item, 'offsetWidth', {
+                value: 400,
+                configurable: true,
+            });
+        });
+    };
+    const counter = (): string =>
+        query('.lg-counter-current')!.textContent!.trim();
+    const untilCounter = async (
+        fixture: ComponentFixture<GestureHost>,
+        text: string,
+    ): Promise<void> => {
+        for (let t = 0; t < 1200 && counter() !== text; t += 16) {
+            await advance(fixture, 16);
+        }
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.runOnlyPendingTimers();
+        vi.useRealTimers();
+    });
+
+    it('takes a flight over where it is, without a jump, and lets it go home', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        host.gallery().nextSlide();
+        await advance(fixture, 100);
+        expect(counter()).toBe('1');
+        const item = currentSlide();
+        const frame = item.style.transform;
+        expect(frame).not.toBe('');
+
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        await advance(fixture, 48);
+        expect(item.style.transform).toBe(frame);
+        expect(query('.lg-outer')!.classList.contains('lg-dragging')).toBe(
+            true,
+        );
+
+        firePointer(window, 'pointermove', { x: 260, y: 100 });
+        expect(item.style.transform).not.toBe(frame);
+        firePointer(window, 'pointerup', { x: 260, y: 100 });
+        await advance(fixture, 2000);
+        expect(counter()).toBe('1');
+        expect(item.classList.contains('lg-current')).toBe(true);
+        expect(item.style.transform).toBe('');
+        expect(query('.lg-outer')!.classList.contains('lg-dragging')).toBe(
+            false,
+        );
+        expect(host.afterSlides).toEqual([]);
+    });
+
+    it('dragged back across the midpoint after the commit, navigates back', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const item = currentSlide();
+        host.gallery().nextSlide();
+        await untilCounter(fixture, '2');
+        expect(counter()).toBe('2');
+
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        firePointer(window, 'pointermove', { x: 500, y: 100 });
+        await flush(fixture);
+        // Back across the midpoint: the index commits back at once.
+        expect(counter()).toBe('1');
+        expect(host.afterSlides).toEqual([]);
+
+        firePointer(window, 'pointerup', { x: 500, y: 100 });
+        await advance(fixture, 2000);
+        expect(counter()).toBe('1');
+        expect(item.classList.contains('lg-current')).toBe(true);
+        expect(item.style.transform).toBe('');
+        expect(host.afterSlides).toEqual([
+            { index: 0, prevIndex: 1, fromTouch: false, fromThumb: false },
+        ]);
+    });
+
+    it('catches on the stage between the slides while a flight runs', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const outgoing = currentSlide();
+        host.gallery().nextSlide();
+        await advance(fixture, 100);
+        // The gutter between two moving slides is under the finger: the
+        // pointer lands on the stage itself, and still catches the flight.
+        const stage = query('.lg-inner')!;
+        firePointer(stage, 'pointerdown', { x: 200, y: 100 });
+        await advance(fixture, 48);
+        const frame = outgoing.style.transform;
+        expect(frame).not.toBe('');
+        firePointer(window, 'pointermove', { x: 200, y: 100 });
+        expect(outgoing.style.transform).toBe(frame);
+        firePointer(window, 'pointermove', { x: 240, y: 100 });
+        expect(outgoing.style.transform).not.toBe(frame);
+        firePointer(window, 'pointerup', { x: 240, y: 100 });
+        await advance(fixture, 2000);
+        expect(outgoing.style.transform).toBe('');
+    });
+
+    it('thrown on, goes beyond the slide it was heading for', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const item = currentSlide();
+        host.gallery().nextSlide();
+        await advance(fixture, 100);
+        // A swipe of the finger's own during the flight counts one more
+        // slide from the one the flight was heading for: the flight lands
+        // there and a new one leaves for the slide beyond.
+        firePointer(item, 'pointerdown', { x: 200, y: 100 });
+        firePointer(window, 'pointermove', { x: 120, y: 100 });
+        firePointer(window, 'pointermove', { x: 40, y: 100 });
+        firePointer(window, 'pointerup', { x: 40, y: 100 });
+        await advance(fixture, 2500);
+        expect(counter()).toBe('3');
+        expect(currentSlide().style.transform).toBe('');
+        expect(host.afterSlides).toEqual([
+            { index: 1, prevIndex: 0, fromTouch: false, fromThumb: false },
+            { index: 2, prevIndex: 1, fromTouch: false, fromThumb: false },
+        ]);
+    });
+
+    it('scrubs the caption bar with the travel', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const caption = query('.lg-components .lg-sub-html')!;
+        host.gallery().nextSlide();
+        await advance(fixture, 100);
+        // Before the midpoint: the caption fades, no rise.
+        expect(counter()).toBe('1');
+        const fading = parseFloat(caption.style.opacity);
+        expect(fading).toBeGreaterThan(0);
+        expect(fading).toBeLessThan(1);
+        expect(caption.style.transform).toBe('');
+
+        await untilCounter(fixture, '2');
+        // After it: the arriving caption rises in.
+        expect(parseFloat(caption.style.opacity)).toBeLessThan(1);
+        expect(caption.style.transform).toMatch(
+            /translate3d\(0, [\d.]+px, 0\)/,
+        );
+
+        await advance(fixture, 2000);
+        expect(caption.style.opacity).toBe('');
+        expect(caption.style.transform).toBe('');
+    });
+});
+
+describe('catching a release spring', () => {
+    const widen = (): void => {
+        document.querySelectorAll<HTMLElement>('.lg-item').forEach((item) => {
+            Object.defineProperty(item, 'offsetWidth', {
+                value: 400,
+                configurable: true,
+            });
+        });
+    };
+    const counter = (): string =>
+        query('.lg-counter-current')!.textContent!.trim();
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.runOnlyPendingTimers();
+        vi.useRealTimers();
+    });
+
+    it('swiped on, a caught spring goes to the slide beyond', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const outgoing = currentSlide();
+        firePointer(outgoing, 'pointerdown', { x: 300, y: 100 });
+        firePointer(window, 'pointermove', { x: 240, y: 100 });
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        firePointer(window, 'pointerup', { x: 160, y: 100 });
+        await flush(fixture);
+        expect(counter()).toBe('2');
+        // Past the midpoint: the arriving slide is the one on screen.
+        await advance(fixture, 200);
+        const arriving = currentSlide();
+        // A second swipe, caught and carried on: a drag past the
+        // threshold in the same direction.
+        firePointer(arriving, 'pointerdown', { x: 300, y: 100 });
+        await advance(fixture, 16);
+        firePointer(window, 'pointermove', { x: 240, y: 100 });
+        await advance(fixture, 16);
+        firePointer(window, 'pointermove', { x: 180, y: 100 });
+        firePointer(window, 'pointerup', { x: 180, y: 100 });
+        await advance(fixture, 2500);
+        // Not the wall at the end of the pair: the slide beyond.
+        expect(counter()).toBe('3');
+        expect(currentSlide().style.transform).toBe('');
+        expect(host.afterSlides[host.afterSlides.length - 1]).toEqual({
+            index: 2,
+            prevIndex: 1,
+            fromTouch: false,
+            fromThumb: false,
+        });
+    });
+
+    it('swiped back twice, a flight sent back goes behind the slide it left', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const swipe = async (from: number, to: number) => {
+            firePointer(currentSlide(), 'pointerdown', { x: from, y: 100 });
+            await advance(fixture, 16);
+            firePointer(window, 'pointermove', { x: (from + to) / 2, y: 100 });
+            await advance(fixture, 16);
+            firePointer(window, 'pointermove', { x: to, y: 100 });
+            firePointer(window, 'pointerup', { x: to, y: 100 });
+        };
+        await swipe(300, 160);
+        await flush(fixture);
+        expect(counter()).toBe('2');
+        await advance(fixture, 200);
+        // A second swipe on: the flight goes beyond, to slide 3.
+        await swipe(300, 180);
+        await advance(fixture, 200);
+        expect(counter()).toBe('3');
+        // A swipe back, caught with slide 3 on screen: the flight turns
+        // around toward slide 2.
+        await swipe(100, 220);
+        await advance(fixture, 150);
+        expect(counter()).toBe('2');
+        // Another swipe back while it flies back: not the wall at slide 2
+        // but the slide behind it.
+        await swipe(100, 220);
+        await advance(fixture, 2500);
+        expect(counter()).toBe('1');
+        expect(currentSlide().style.transform).toBe('');
+        expect(host.afterSlides[host.afterSlides.length - 1]).toEqual({
+            index: 0,
+            prevIndex: 1,
+            fromTouch: false,
+            fromThumb: false,
+        });
+    });
+
+    it('takes the spring over where it is and a throw back lands on the slide the swipe left', async () => {
+        const fixture = TestBed.createComponent(GestureHost);
+        const host = fixture.componentInstance;
+        await openAndLoad(fixture);
+        widen();
+        const outgoing = currentSlide();
+        firePointer(outgoing, 'pointerdown', { x: 300, y: 100 });
+        firePointer(window, 'pointermove', { x: 240, y: 100 });
+        firePointer(window, 'pointermove', { x: 160, y: 100 });
+        firePointer(window, 'pointerup', { x: 160, y: 100 });
+        await flush(fixture);
+        expect(counter()).toBe('2');
+        await advance(fixture, 40);
+        const frame = outgoing.style.transform;
+        expect(frame).not.toBe('');
+
+        firePointer(outgoing, 'pointerdown', { x: 200, y: 100 });
+        await advance(fixture, 48);
+        expect(outgoing.style.transform).toBe(frame);
+        firePointer(window, 'pointermove', { x: 360, y: 100 });
+        firePointer(window, 'pointermove', { x: 520, y: 100 });
+        firePointer(window, 'pointerup', { x: 520, y: 100 });
+        await advance(fixture, 2000);
+        expect(counter()).toBe('1');
+        expect(outgoing.classList.contains('lg-current')).toBe(true);
+        expect(outgoing.style.transform).toBe('');
+        expect(host.afterSlides[host.afterSlides.length - 1]).toEqual({
+            index: 0,
+            prevIndex: 1,
+            fromTouch: false,
+            fromThumb: false,
+        });
     });
 });

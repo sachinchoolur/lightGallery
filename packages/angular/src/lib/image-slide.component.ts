@@ -9,6 +9,12 @@ import type { ImageSize } from '@lightgallery/headless';
 
 import type { LgGalleryItem } from './types';
 
+/** A loading slide's placeholder: the thumbnail and the photo's box. */
+export interface SlidePlaceholder {
+    src: string;
+    box: ImageSize;
+}
+
 /**
  * Default image renderer: `<picture class="lg-img-wrap">` with optional
  * `<source>` entries and the `lg-object lg-image` img — the same DOM the
@@ -19,7 +25,24 @@ import type { LgGalleryItem } from './types';
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <picture class="lg-img-wrap">
-            @if (!deferSrc()) { @for (source of item().sources ?? []; track
+            @if (placeholder(); as ph) {
+            <!-- Sharpen on load: the thumbnail, blurred and cover-cropped
+                     into the photo's box, under the photo while it loads.
+                     Sized like the dummy image. -->
+            <span
+                class="lg-placeholder-box"
+                aria-hidden="true"
+                [attr.data-index]="index()"
+                [style]="placeholderStyle()"
+            >
+                <img
+                    class="lg-placeholder"
+                    [attr.src]="ph.src"
+                    alt=""
+                    draggable="false"
+                />
+            </span>
+            } @if (!deferSrc()) { @for (source of item().sources ?? []; track
             $index) {
             <source
                 [attr.media]="source.media ?? null"
@@ -67,6 +90,21 @@ export class LgImageSlideComponent {
     readonly dummyOffset = input<{ x: number; y: number } | null>(null);
     /** Hold back the real img while the origin flight runs (2.x). */
     readonly deferSrc = input(false);
+    /** Sharpen on load: the thumbnail under the photo while it loads. */
+    readonly placeholder = input<SlidePlaceholder | null>(null);
+
+    /** The photo's fitted box, centred by its own half size. */
+    protected readonly placeholderStyle = computed(() => {
+        const box = this.placeholder()?.box;
+        return box
+            ? {
+                  width: `${box.width}px`,
+                  height: `${box.height}px`,
+                  'margin-left': `-${box.width / 2}px`,
+                  'margin-top': `-${box.height / 2}px`,
+              }
+            : null;
+    });
 
     /**
      * v2 sizes the dummy to the fitted image box, which is capped at the

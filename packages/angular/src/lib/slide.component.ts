@@ -5,6 +5,7 @@ import {
     computed,
     DestroyRef,
     effect,
+    ElementRef,
     inject,
     input,
     signal,
@@ -14,7 +15,9 @@ import {
     type Type,
 } from '@angular/core';
 import {
+    SPINNER_DELAY_MS,
     awaitDecode,
+    getArrival,
     getPreloadIndexes,
     getSlideType,
     type FractionRect,
@@ -24,7 +27,10 @@ import {
 import { LgCaptionContentComponent } from './caption.component';
 import { cx } from './cx';
 import { LgIframeSlideComponent } from './iframe-slide.component';
-import { LgImageSlideComponent } from './image-slide.component';
+import {
+    LgImageSlideComponent,
+    type SlidePlaceholder,
+} from './image-slide.component';
 import { LgGalleryRuntime } from './runtime';
 import { LgSlideWrappersComponent } from './slide-wrappers.component';
 import { LightGalleryStore } from './store';
@@ -52,6 +58,18 @@ export interface OriginAnimation {
      * no lgSize): shrink about the stage centre and fade instead.
      */
     toCenter?: boolean;
+    /**
+     * A swipe-to-close release flies the slide on springs (the gesture
+     * directive writes its frames inline): the slide renders no transform
+     * of its own and no transition.
+     */
+    fling?: boolean;
+    /**
+     * The flight runs on springs written by the gesture directive (the
+     * open, the button close, a fling): the slide renders no transform of
+     * its own and no transition, and carries the shadow the frames write.
+     */
+    spring?: boolean;
     /**
      * A feature's flight (origin crop): transforms for the stage boxes
      * around the slides, the part of the image the dummy covers, and the
@@ -105,6 +123,7 @@ export interface OriginAnimation {
                 [dummySize]="dummySize()"
                 [dummyOffset]="dummyOffset()"
                 [deferSrc]="deferSrc()"
+                [placeholder]="dummySrc() ? null : placeholder()"
                 (mediaLoad)="onLoad($event)"
                 (mediaError)="onError()"
             />
@@ -125,6 +144,14 @@ export interface OriginAnimation {
             [isCurrent]="isCurrent()"
             [content]="slideContentTpl()"
         />
+        } @if (shadowStyle(); as shadowBox) {
+        <!-- The shadow under a flying photo, sized like the photo's box;
+             the gesture directive writes its opacity per frame. -->
+        <span
+            class="lg-flight-shadow"
+            aria-hidden="true"
+            [style]="shadowBox"
+        ></span>
         } @if (error()) {
         <span class="lg-error-msg">{{
             runtime.settings().strings.mediaLoadingFailed
@@ -149,6 +176,7 @@ export class LgSlideComponent {
 
     private readonly store = inject(LightGalleryStore);
     protected readonly runtime = inject(LgGalleryRuntime);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
     protected readonly error = signal(false);
     private readonly sticky = signal(false);
@@ -243,6 +271,37 @@ export class LgSlideComponent {
     private dummyDone = false;
     private dummyDropTimer: ReturnType<typeof setTimeout> | null = null;
     private destroyed = false;
+
+    // Sharpen on load (vanilla `getPlaceholderContent` / `startLoadClock`
+    // / `arrive`): a loading image slide shows its thumbnail, blurred, in
+    // the photo's box; the spinner waits; a photo that took longer than a
+    // frame fades in over the placeholder, which leaves after the fade.
+    protected readonly placeholder = signal<SlidePlaceholder | null>(null);
+    protected readonly loading = signal(false);
+    protected readonly arriving = signal(false);
+    private appendedAt = 0;
+    private placeholderArmed = false;
+    private spinnerTimer: ReturnType<typeof setTimeout> | null = null;
+    private arriveTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly onStageResize = (): void => {
+        const box = this.runtime.getPlaceholderBox(this.index());
+        const current = this.placeholder();
+        if (box && current) {
+            this.placeholder.set({ ...current, box });
+        }
+    };
+    private resizeBound = false;
+    private bindStageResize(bind: boolean): void {
+        if (bind === this.resizeBound) {
+            return;
+        }
+        this.resizeBound = bind;
+        if (bind) {
+            window.addEventListener('resize', this.onStageResize);
+        } else {
+            window.removeEventListener('resize', this.onStageResize);
+        }
+    }
     /** v2 mounts the real image only once the flight lands. */
     protected readonly deferSrc = computed(() => {
         const anim = this.originAnim();
@@ -277,6 +336,9 @@ export class LgSlideComponent {
                     return;
                 }
                 this.dummySrc.set(src);
+                // The flight's dummy is the thumbnail on screen (2.x): the
+                // placeholder underneath would be the same pixels twice.
+                this.placeholder.set(null);
                 // A feature's flight may cover only a region of the image
                 // with its dummy (a pre-cropped thumbnail file): size and
                 // offset the dummy to that region of the fitted box.
@@ -313,8 +375,70 @@ export class LgSlideComponent {
                 }, 300);
             });
         });
+        // Armed with the content. A slide opened with an origin flight
+        // flies its dummy instead; without a thumbnail or a size there is
+        // nothing to show (a square thumb stretched into a 3:2 box would
+        // pop).
+        effect(() => {
+            if (!this.shouldLoad() || this.placeholderArmed) {
+                return;
+            }
+            this.placeholderArmed = true;
+            this.appendedAt = Date.now();
+            untracked(() => {
+                if (
+                    this.originAnim() ||
+                    this.completed() ||
+                    this.slideType() !== 'image' ||
+                    !this.item()
+                ) {
+                    return;
+                }
+                const index = this.index();
+                const src = this.runtime.getDummySrc(index);
+                // A slide created with the outer hands it over: the
+                // gallery's view query is not resolved yet.
+                const box = src
+                    ? this.runtime.getPlaceholderBox(
+                          index,
+                          this.host.nativeElement.closest<HTMLElement>(
+                              '.lg-outer',
+                          ),
+                      )
+                    : null;
+                if (src && box) {
+                    this.placeholder.set({ src, box });
+                }
+            });
+        });
+        // The spinner shows only once a load has taken a while.
+        effect(() => {
+            const load = this.shouldLoad();
+            const isComplete = this.completed();
+            untracked(() => {
+                this.clearSpinnerTimer();
+                if (!load || isComplete) {
+                    this.loading.set(false);
+                    return;
+                }
+                this.spinnerTimer = setTimeout(() => {
+                    this.spinnerTimer = null;
+                    this.loading.set(true);
+                }, SPINNER_DELAY_MS);
+            });
+        });
+        // The box follows the stage, like the dummy image.
+        effect(() => {
+            const has = this.placeholder() !== null;
+            untracked(() => this.bindStageResize(has));
+        });
         inject(DestroyRef).onDestroy(() => {
             this.destroyed = true;
+            this.clearSpinnerTimer();
+            if (this.arriveTimer !== null) {
+                clearTimeout(this.arriveTimer);
+            }
+            this.bindStageResize(false);
             if (this.dummyDropTimer !== null) {
                 clearTimeout(this.dummyDropTimer);
             }
@@ -345,12 +469,17 @@ export class LgSlideComponent {
         }
         const isFirstSlide = !this.store.galleryOn();
         const complete = (): void => {
+            this.arrive();
             this.store.dispatch({ type: 'SLIDE_LOADED', index });
             this.runtime.emit('slideItemLoad', {
                 index,
                 delay: this.loadDelay(isFirstSlide),
                 isFirstSlide,
             });
+            if (this.isCurrent()) {
+                // The photo has its size now: where it rests.
+                this.runtime.gestureSeam.recordRest?.();
+            }
         };
         // Decode gate: `lg-complete` flips only once the browser can
         // paint the FULL image — a loaded-but-undecoded flip paints
@@ -387,6 +516,8 @@ export class LgSlideComponent {
             return;
         }
         this.error.set(true);
+        this.placeholder.set(null);
+        this.arriving.set(false);
         const isFirstSlide = !this.store.galleryOn();
         this.store.dispatch({ type: 'SLIDE_ERROR', index });
         // A failed load settles the slide too (2.x fires slideItemLoad on
@@ -399,6 +530,42 @@ export class LgSlideComponent {
         });
     }
 
+    private clearSpinnerTimer(): void {
+        if (this.spinnerTimer !== null) {
+            clearTimeout(this.spinnerTimer);
+            this.spinnerTimer = null;
+        }
+    }
+
+    /**
+     * The photo has landed: a cached one (within a frame of the append)
+     * shows at once; a slow one fades in on the snap spring and the
+     * placeholder leaves once the fade is over.
+     */
+    private arrive(): void {
+        if (!this.placeholder()) {
+            return;
+        }
+        const arrival = getArrival(
+            this.appendedAt,
+            Date.now(),
+            this.runtime.settings().motion,
+        );
+        if (!arrival.fade) {
+            this.placeholder.set(null);
+            return;
+        }
+        this.arriving.set(true);
+        if (this.arriveTimer !== null) {
+            clearTimeout(this.arriveTimer);
+        }
+        this.arriveTimer = setTimeout(() => {
+            this.arriveTimer = null;
+            this.placeholder.set(null);
+            this.arriving.set(false);
+        }, arrival.durationMs + 50);
+    }
+
     protected readonly hostClasses = computed(() =>
         cx(
             'lg-item',
@@ -409,13 +576,30 @@ export class LgSlideComponent {
             this.shouldLoad() && 'lg-loaded',
             this.completed() && 'lg-complete lg-complete_',
             !!this.dummySrc() && 'lg-first-slide',
+            !!this.placeholder() && !this.dummySrc() && 'lg-has-placeholder',
+            this.arriving() && 'lg-arrive',
+            this.loading() && 'lg-loading',
             this.originClasses(),
         ),
     );
 
+    /** The shadow's box while a spring flight runs; null otherwise. */
+    protected readonly shadowStyle = computed(() => {
+        const anim = this.originAnim();
+        const box = anim?.spring ? anim.imageSize : undefined;
+        return box
+            ? {
+                  width: `${box.width}px`,
+                  height: `${box.height}px`,
+                  'margin-left': `-${box.width / 2}px`,
+                  'margin-top': `-${box.height / 2}px`,
+              }
+            : null;
+    });
+
     protected readonly originTransform = computed(() => {
         const anim = this.originAnim();
-        if (!anim) {
+        if (!anim || anim.fling || anim.spring) {
             return null;
         }
         if (anim.stage === 'init') {
@@ -428,7 +612,7 @@ export class LgSlideComponent {
 
     protected readonly originDuration = computed(() => {
         const anim = this.originAnim();
-        return anim && anim.stage !== 'init'
+        return anim && anim.stage !== 'init' && !anim.fling && !anim.spring
             ? `${this.runtime.settings().startAnimationDuration}ms`
             : null;
     });
@@ -440,7 +624,9 @@ export class LgSlideComponent {
     // fullscreen→thumbnail shrink before the flight.
     protected readonly originTransitionProperty = computed(() => {
         const anim = this.originAnim();
-        return anim && anim.stage === 'init' ? 'none' : null;
+        return anim && (anim.stage === 'init' || anim.fling || anim.spring)
+            ? 'none'
+            : null;
     });
 
     private readonly originClasses = computed(() => {
@@ -448,7 +634,7 @@ export class LgSlideComponent {
         if (!anim || anim.stage === 'init') {
             return false as const;
         }
-        return anim.closing
+        return anim.closing || anim.fling || anim.spring
             ? 'lg-start-end-progress'
             : 'lg-start-progress lg-start-end-progress';
     });

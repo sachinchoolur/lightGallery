@@ -11,6 +11,7 @@ import {
 } from '@angular/cdk/overlay';
 import { DomPortalOutlet, TemplatePortal } from '@angular/cdk/portal';
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -37,10 +38,28 @@ import {
     getDragMode,
     takeLicenseNotice,
     clampIndex,
+    MOTION_SPRINGS,
     fitImageSize,
     formatSlideAnnouncement,
     getCenterCloseTransform,
+    getCloseFlightDuration,
+    getFlightChromeEnterMs,
+    getFlightStateAt,
+    getOpenFlightDuration,
+    getOpenFlightTracks,
+    getBoxFlightTracks,
+    getOpenBoxStates,
+    type FlightBoxState,
+    type FlightTrack,
+    getChromeTiming,
+    getCounterRoll,
+    type IndicatorTravel,
+    cssEasingTimeAt,
+    OPEN_FLIGHT_EASING,
+    getOriginPose,
+    getPlaceholderBox,
     getOriginTransform,
+    type OriginPose,
     getSlidePoolIndexes,
     getSlideType,
     isUsableOriginRect,
@@ -49,6 +68,7 @@ import {
     resolveSettings,
     type CaptionPosition,
     type GalleryDirection,
+    type MotionPreference,
     type CoreSettings,
     type GalleryCoreStrings,
     type GalleryMode,
@@ -59,9 +79,12 @@ import {
     type UserSettings,
     coreDefaultIcons,
     type ImageSize,
+    whenImageHasPixels,
 } from '@lightgallery/headless';
 
 import { LgCaptionComponent } from './caption.component';
+import { getSpringTransition } from './spring-easing';
+import { createCounterRoll } from './indicator-runners';
 import { cx } from './cx';
 import {
     dedupeFeatures,
@@ -107,6 +130,8 @@ import type {
 
 /** A measured zoom-from-origin flight: the built-in one or a feature's. */
 interface OriginFlight extends OriginFlightOverride {
+    /** The flight's numbers, for a spring flight. Absent for a feature's flight. */
+    pose?: OriginPose;
     imageSize: ImageSize;
 }
 
@@ -198,11 +223,15 @@ const HIDE_BARS_ACTIVITY_EVENTS = ['mousemove', 'click', 'touchstart'] as const;
                 [attr.aria-labelledby]="settings().ariaLabelledby || null"
                 [attr.aria-describedby]="settings().ariaDescribedby || null"
             >
+                <!-- A spring flight writes the backdrop's opacity per
+                     frame: no transition of its own meanwhile. -->
                 <div
                     class="lg-backdrop"
-                    [class.in]="showIn()"
+                    [class.in]="showIn() || exiting()"
                     [style.transition-duration]="
-                        settings().backdropDuration + 'ms'
+                        originAnim()?.spring
+                            ? '0ms'
+                            : settings().backdropDuration + 'ms'
                     "
                 ></div>
                 @if (settings().ariaAnnouncements) {
@@ -213,6 +242,10 @@ const HIDE_BARS_ACTIVITY_EVENTS = ['mousemove', 'click', 'touchstart'] as const;
                 <div
                     #outerEl
                     [class]="outerClasses()"
+                    [style.--lg-chrome-in]="chromeVars().in"
+                    [style.--lg-chrome-duration]="chromeVars().duration"
+                    [style.--lg-chrome-easing]="chromeVars().easing"
+                    [style.--lg-chrome-out]="chromeVars().out"
                     [attr.data-lg-slide-type]="currentSlideType()"
                     [lgGestures]="bodyLockActive()"
                     (pointerdown)="onOuterPointerDown($event)"
@@ -409,9 +442,24 @@ const HIDE_BARS_ACTIVITY_EVENTS = ['mousemove', 'click', 'touchstart'] as const;
                                 "
                             />
                             } @else {
-                            <span class="lg-counter-current">{{
-                                store.currentIndex() + 1
-                            }}</span
+                            <!-- The current number: a column of digits
+                                 that rolls with the navigation (hidden
+                                 from assistive tech, drawn by the
+                                 stylesheet from data attributes) beside
+                                 the stable text a screen reader, and a
+                                 test, reads. The window is as wide as
+                                 the total, so nothing shifts. -->
+                            <span
+                                class="lg-counter-current"
+                                [style.min-width]="counterWidth()"
+                                ><span
+                                    #counterRoll
+                                    class="lg-counter-roll"
+                                    aria-hidden="true"
+                                ></span
+                                ><span class="lg-counter-text">{{
+                                    store.currentIndex() + 1
+                                }}</span></span
                             >{{ ' / '
                             }}<span class="lg-counter-all">{{
                                 store.slidesCount()
@@ -422,8 +470,8 @@ const HIDE_BARS_ACTIVITY_EVENTS = ['mousemove', 'click', 'touchstart'] as const;
                     </div>
                     @if (settings().captionPosition === 'outer') {
                     <lg-caption
-                        [item]="currentItem()"
-                        [index]="store.currentIndex()"
+                        [item]="captionItem()"
+                        [index]="captionShownIndex()"
                     />
                     } @for (slot of outerSlots(); track slot) {
                     <ng-container
@@ -436,8 +484,8 @@ const HIDE_BARS_ACTIVITY_EVENTS = ['mousemove', 'click', 'touchstart'] as const;
                     <div class="lg-components">
                         @if (settings().captionPosition === 'bar') {
                         <lg-caption
-                            [item]="currentItem()"
-                            [index]="store.currentIndex()"
+                            [item]="captionItem()"
+                            [index]="captionShownIndex()"
                         />
                         } @for (slot of componentsSlots(); track slot) {
                         <ng-container
@@ -542,6 +590,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     readonly hideControlOnEnd = input<boolean | undefined>(undefined);
     readonly mousewheel = input<boolean | undefined>(undefined);
     readonly direction = input<GalleryDirection | undefined>(undefined);
+    readonly motion = input<MotionPreference | undefined>(undefined);
     readonly captionPosition = input<CaptionPosition | undefined>(undefined);
     readonly preload = input<number | undefined>(undefined);
     readonly numberOfSlideItemsInDom = input<number | undefined>(undefined);
@@ -673,12 +722,18 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
 
     // ── Settings resolution (headless merge order) ────────────────────────
 
-    // prefers-reduced-motion collapses every animation to 0ms and disables
-    // the zoom-from-origin/bounce effects (a11y; checked once per instance).
-    private readonly reducedMotion =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // The viewer's reduced-motion preference, followed while the
+    // component lives: with `motion: 'auto'` a change re-resolves the
+    // settings and the gallery switches profile in place.
+    private readonly reducedMotionQuery =
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            ? window.matchMedia('(prefers-reduced-motion: reduce)')
+            : null;
+    private readonly prefersReducedMotion = signal(
+        !!this.reducedMotionQuery?.matches,
+    );
+    private readonly onReducedMotionChange = () =>
+        this.prefersReducedMotion.set(!!this.reducedMotionQuery?.matches);
 
     private isMobileCache: boolean | null = null;
 
@@ -721,6 +776,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         hideControlOnEnd: this.hideControlOnEnd(),
         mousewheel: this.mousewheel(),
         direction: this.direction(),
+        motion: this.motion(),
         captionPosition: this.captionPosition(),
         preload: this.preload(),
         numberOfSlideItemsInDom: this.numberOfSlideItemsInDom(),
@@ -771,6 +827,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         const resolved = resolveSettings(flatUser as UserSettings, {
             isMobile: this.isMobileCache,
             pluginDefaults,
+            prefersReducedMotion: this.prefersReducedMotion(),
         }) as ResolvedFeatureSettings;
         // Resolve direction 'auto' from the page's dir attribute
         // (headless is DOM-free, so 'auto' arrives unresolved — same
@@ -784,17 +841,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
                     ? 'rtl'
                     : 'ltr';
         }
-        if (!this.reducedMotion) {
-            return resolved;
-        }
-        return {
-            ...resolved,
-            speed: 0,
-            backdropDuration: 0,
-            startAnimationDuration: 0,
-            zoomFromOrigin: false,
-            slideEndAnimation: false,
-        };
+        return resolved;
     });
 
     private readonly baseItems = computed<readonly LgGalleryItem[]>(
@@ -834,11 +881,118 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     protected readonly phase = signal<OpenPhase>('closed');
     private readonly visible = signal(false);
     private readonly componentsOpen = signal(false);
+    // A close's chrome exit: the controls leave first, the flight (and
+    // the backdrop) follow once they have gone.
+    protected readonly exiting = signal(false);
+    // The chrome choreography's clock, as variables the stylesheet reads
+    // (see the core stylesheet): the snap spring, how long after the open
+    // the controls may enter (65% of the way along the origin flight on
+    // its own curve, or along the backdrop fade without one; the flight's
+    // transform runs from +110 ms, the chrome's clock from +10) and their
+    // shared exit before the close flight.
+    /** Whether the settings ask for a spring flight (zoom from origin, a duration, full motion). */
+    private readonly springsFly = computed(() => {
+        const settings = this.settings();
+        return (
+            settings.zoomFromOrigin &&
+            settings.motion !== 'reduced' &&
+            settings.startAnimationDuration > 0
+        );
+    });
+    // The open this gallery gets: a spring flight, a plugin's CSS flight,
+    // or the backdrop fade; the settings' answer until an open decides.
+    private readonly openKind = signal<'spring' | 'css' | 'fade' | null>(null);
+    protected readonly chromeVars = computed(() => {
+        const settings = this.settings();
+        const kind =
+            this.openKind() ??
+            (this.springsFly()
+                ? 'spring'
+                : settings.zoomFromOrigin
+                ? 'css'
+                : 'fade');
+        // Entrance at 65% of the way, not of the time: a spring flight
+        // from its closed form, a CSS flight from the stylesheet's open
+        // curve, the backdrop fade from ease-in.
+        let timing;
+        let enterDelay;
+        if (kind === 'spring') {
+            const openMs = getOpenFlightDuration();
+            timing = getChromeTiming(
+                openMs,
+                settings.motion,
+                (progress) => getFlightChromeEnterMs(progress) / openMs,
+            );
+            // The springs start with the open; the chrome's clock starts
+            // 10 ms in.
+            enterDelay = timing.enterDelayMs - 10;
+        } else {
+            const flies = kind === 'css';
+            timing = getChromeTiming(
+                flies
+                    ? settings.startAnimationDuration
+                    : settings.backdropDuration,
+                settings.motion,
+                cssEasingTimeAt(flies ? OPEN_FLIGHT_EASING : 'ease-in'),
+            );
+            // A CSS flight's transform lands 110 ms after the open starts,
+            // the chrome's clock starts 10 ms in.
+            enterDelay = timing.enterDelayMs + (flies ? 100 : 0);
+        }
+        return {
+            in: `${Math.max(0, enterDelay)}ms`,
+            duration: `${timing.durationMs}ms`,
+            easing: timing.travels
+                ? getSpringTransition('snap').easing
+                : 'ease-out',
+            out: `${timing.exitMs}ms`,
+        };
+    });
+    /** The open flight on springs while it runs; its cancel reports the elapsed time. */
+    private openFlight: {
+        tracks: FlightTrack[];
+        cancel: () => number;
+    } | null = null;
+    /** A flight's stage boxes (the origin crop's), outer then inner, from the override's shifts. */
+    private boxShiftsOf(origin: {
+        boxShifts?: {
+            outer: { x: number; y: number };
+            inner: { x: number; y: number };
+        };
+    }): Array<{ x: number; y: number }> {
+        return origin.boxShifts
+            ? [origin.boxShifts.outer, origin.boxShifts.inner]
+            : [];
+    }
+    /**
+     * The pose a spring flight starts from or lands on: the trigger's,
+     * when the built-in flight has one (a feature's flight, the origin
+     * crop's boxes, keeps the CSS curve), finite, with a duration and
+     * not under the calm profile.
+     */
+    private springFlightPose(origin: {
+        pose?: OriginPose;
+        boxShifts?: {
+            outer: { x: number; y: number };
+            inner: { x: number; y: number };
+        };
+    }): OriginPose | null {
+        const pose = origin.pose;
+        if (!pose || !this.springsFly()) {
+            return null;
+        }
+        const numbers = [pose.x, pose.y, pose.scaleX, pose.scaleY];
+        this.boxShiftsOf(origin).forEach((shift) =>
+            numbers.push(shift.x, shift.y),
+        );
+        return numbers.every(Number.isFinite) ? pose : null;
+    }
     private readonly useStartClass = signal(false);
     private readonly zoomFromImage = signal(false);
     private readonly maximized = signal(false);
+    /** Bumped by every window resize: the refit effect runs on it. */
+    private readonly refitTick = signal(0);
     private readonly barsHidden = signal(false);
-    private readonly edgeBounce = signal<'left' | 'right' | null>(null);
     protected readonly originAnim = signal<OriginAnimation | null>(null);
     private readonly contentOffsets = signal<{
         top: number;
@@ -932,17 +1086,26 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             'lg-use-css3',
             'lg-css3',
             this.settings().mode,
+            this.settings().motion === 'reduced' && 'lg-motion-reduced',
             this.settings().enableDrag && 'lg-grab',
             this.items().length < 2 && 'lg-single-item',
             this.settings().allowMediaOverlap && 'lg-media-overlap',
             this.useStartClass() && this.settings().startClass,
             this.zoomFromImage() && 'lg-zoom-from-image',
+            // A spring close owns the slide's transform: the drag class
+            // turns the mode transitions off, rendered here so a class
+            // re-render cannot drop it mid-flight.
+            !!this.originAnim()?.spring &&
+                !!this.originAnim()?.closing &&
+                'lg-dragging',
             this.visible() && 'lg-visible',
             this.componentsOpen() && 'lg-components-open',
             (this.barsHidden() ||
-                (this.phase() === 'closing' && !this.zoomClosing())) &&
+                (this.phase() === 'closing' &&
+                    !this.zoomClosing() &&
+                    !this.exiting())) &&
                 'lg-hide-items',
-            this.zoomClosing() && 'lg-closing',
+            (this.zoomClosing() || this.exiting()) && 'lg-closing',
             this.zoomClosing() &&
                 !!this.originAnim()?.toCenter &&
                 'lg-close-to-center',
@@ -951,8 +1114,6 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             this.touchSlideMode() &&
                 this.settings().mode !== 'lg-slide' &&
                 'lg-slide',
-            this.edgeBounce() === 'right' && 'lg-right-end',
-            this.edgeBounce() === 'left' && 'lg-left-end',
             this.featureOuterClassNames(),
             this.settings().download &&
                 this.currentItem()?.downloadUrl === false &&
@@ -1064,9 +1225,17 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     private readonly injector = inject(Injector);
 
     constructor() {
+        if (typeof this.reducedMotionQuery?.addEventListener === 'function') {
+            this.reducedMotionQuery.addEventListener(
+                'change',
+                this.onReducedMotionChange,
+            );
+        }
         this.runtime.settings = this.settings;
         this.runtime.items = this.items;
         this.runtime.features = this.dedupedFeatures;
+        this.runtime.getPlaceholderBox = (index, outer) =>
+            this.placeholderBoxFor(index, outer);
         this.runtime.slots = {
             caption: this.captionSlot,
             counter: this.counterSlot,
@@ -1082,13 +1251,18 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             prevSlide: () => this.prevSlide(),
             refresh: () => this.refresh(),
             navigate: (index, direction) => this.navigate(index, direction),
+            fly: (index, direction) => this.fly(index, direction),
             dispatch: (action) => this.store.dispatch(action),
         };
         this.runtime.gestureHooks = {
             prepareDrag: () => this.prepareDrag(),
-            commitTouchNavigation: (target, direction) =>
-                this.commitTouchNavigation(target, direction),
-            settleTouchNavigation: () => this.touchSlideMode.set(false),
+            prepareFlight: (target, direction) =>
+                this.prepareFlight(target, direction),
+            commitTouchNavigation: (target, direction, flight) =>
+                this.commitTouchNavigation(target, direction, flight),
+            settleTouchNavigation: () => this.settleTouchNavigation(),
+            scrubCaption: (index) => this.captionIndex.set(index),
+            onTravel: (travel) => this.onTravel(travel),
         };
         // The LG_PLUGIN_CONTEXT value: the React PluginContext
         // mirrored field-for-field onto signals.
@@ -1099,6 +1273,14 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             actions: this.runtime.actions as LgPluginContext['actions'],
             events: this.runtime.events,
             gestureLock: this.runtime.gestureSeam,
+            rotateGesture: { current: null },
+            subscribePosition: (listener) => {
+                this.positionListeners.add(listener);
+                return () => {
+                    this.positionListeners.delete(listener);
+                };
+            },
+            travelInProgress: () => this.travel !== null,
             layout: {
                 setOuterClass: (className, active) => {
                     this.featureOuterClasses.update((prev) =>
@@ -1173,6 +1355,50 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         // React counterpart: the SET_LOOP sync effect in the provider.
         effect(() => {
             this.store.setLoop(this.settings().loop);
+        });
+        // The counter's column lands on the slide outside a travel (a
+        // jump to a far slide, the open); a travel's commit leaves it to
+        // the travel.
+        effect(() => {
+            this.counterRoll.attach(
+                this.counterRollEl()?.nativeElement ?? null,
+            );
+            const index = this.store.state().currentIndex;
+            if (!this.travel) {
+                this.counterRoll.render({ numbers: [index], offset: 0 });
+            }
+        });
+        // The open photo's rest, at the commit point the gesture directive
+        // does not see: the open landed (the slide transitions and loads
+        // record where they settle).
+        effect(() => {
+            if (this.phase() === 'open' && this.visible()) {
+                untracked(() => this.runtime.gestureSeam.recordRest?.());
+            }
+        });
+        // A relayout of the open photo (a resize, the fullscreen toggle,
+        // which resizes too, the inline maximize): once the view has the
+        // new layout and before it paints, the gesture directive springs
+        // the photo to its new fit from where it was. Instant while the
+        // open flight or a slide transition runs.
+        let refitArmed = false;
+        afterRenderEffect(() => {
+            this.refitTick();
+            this.maximized();
+            if (!refitArmed) {
+                refitArmed = true;
+                return;
+            }
+            untracked(() => {
+                if (this.phase() !== 'open') {
+                    return;
+                }
+                this.runtime.gestureSeam.refit?.(
+                    !this.visible() ||
+                        !!this.openFlight ||
+                        this.timeline().progressIndex !== null,
+                );
+            });
         });
         // React counterpart: the mount-time onInit emit. A view effect
         // declared before the controlled `open` effect, not afterNextRender,
@@ -1280,12 +1506,45 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     }
 
     goToSlide(index: number): void {
-        this.navigate(index);
+        const state = this.store.state();
+        const target = clampIndex(index, state.slidesCount, state.loop);
+        this.fly(target, target > state.currentIndex ? 'next' : 'prev');
+    }
+
+    /**
+     * A press flies the slides on the position engine when the mode's
+     * geometry is in the table (and speed is not 0): the index commits
+     * at the midpoint, the classes land at rest. A press during a flight
+     * retargets it. Otherwise the class timeline runs as before.
+     */
+    fly(target: number, direction: SlideDirection): void {
+        const state = this.store.state();
+        const seam = this.runtime.gestureSeam;
+        if (seam.flying) {
+            seam.retargetFlight?.(target);
+            return;
+        }
+        const mode = this.settings().mode;
+        const canFly =
+            this.settings().speed > 0 &&
+            state.galleryOn &&
+            !state.transitioning &&
+            (mode === 'lg-slide' || getDragMode(mode) === mode) &&
+            !!seam.flyToSlide;
+        if (canFly) {
+            seam.flyToSlide!(target, direction);
+            return;
+        }
+        this.navigate(target, direction);
     }
 
     nextSlide(): void {
         const state = this.store.state();
-        if (!state.open || state.transitioning) {
+        if (
+            !state.open ||
+            state.transitioning ||
+            this.runtime.gestureSeam.flying
+        ) {
             return;
         }
         const target =
@@ -1296,7 +1555,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
                 : null;
         if (target !== null) {
             this.emitEvent('beforeNextSlide', { index: target });
-            this.navigate(target, 'next');
+            this.fly(target, 'next');
         } else if (this.settings().slideEndAnimation) {
             this.bounce('right');
         }
@@ -1304,7 +1563,11 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
 
     prevSlide(): void {
         const state = this.store.state();
-        if (!state.open || state.transitioning) {
+        if (
+            !state.open ||
+            state.transitioning ||
+            this.runtime.gestureSeam.flying
+        ) {
             return;
         }
         const target =
@@ -1318,7 +1581,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
                 index: target,
                 fromTouch: false,
             });
-            this.navigate(target, 'prev');
+            this.fly(target, 'prev');
         } else if (this.settings().slideEndAnimation) {
             this.bounce('left');
         }
@@ -1328,6 +1591,14 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     refresh(): void {}
 
     ngOnDestroy(): void {
+        if (
+            typeof this.reducedMotionQuery?.removeEventListener === 'function'
+        ) {
+            this.reducedMotionQuery.removeEventListener(
+                'change',
+                this.onReducedMotionChange,
+            );
+        }
         this.timers.clearAll();
         this.clearOriginSettle();
         this.unbindOpenListeners();
@@ -1454,11 +1725,89 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     }
 
     /** React counterpart: GalleryOutlet's `commitTouchNavigation`. */
+    // A flight (a navigation the gallery performs itself on the position
+    // engine) commits through the touch path with fromTouch false, and
+    // its transition ends when the gesture directive settles it, not on
+    // a timer.
+    private flightCommit = false;
+    private pendingSettle: { from: number; to: number } | null = null;
+
+    /** Position `target` on the side it flies in from, for a flight. */
+    private prepareFlight(target: number, direction: SlideDirection): void {
+        this.timeline.update((tl) => ({
+            ...tl,
+            positions: { [target]: direction === 'next' ? 'next' : 'prev' },
+            noTrans: false,
+        }));
+    }
+
+    // The indicators' feed: the counter's column rolls here, the
+    // features that watch the position (thumbnail ring, pager) paint
+    // their own. Styles only, once per frame; no signal, no change
+    // detection.
+    private readonly positionListeners = new Set<
+        (travel: IndicatorTravel) => void
+    >();
+    private travel: IndicatorTravel | null = null;
+    private readonly counterRoll = createCounterRoll();
+    private readonly counterRollEl =
+        viewChild<ElementRef<HTMLElement>>('counterRoll');
+    protected readonly counterWidth = computed(
+        () => `${String(this.store.slidesCount()).length}ch`,
+    );
+
+    private onTravel(travel: IndicatorTravel): void {
+        this.travel = travel.phase === 'rest' ? null : travel;
+        if (this.settings().counter) {
+            this.counterRoll.render(
+                getCounterRoll(travel, this.settings().motion),
+            );
+        }
+        this.positionListeners.forEach((listener) => listener(travel));
+    }
+
+    // The caption bar follows a drag's travel: the gesture directive
+    // swaps it at the midpoint, like the index (null: the current slide).
+    private readonly captionIndex = signal<number | null>(null);
+    protected readonly captionShownIndex = computed(
+        () => this.captionIndex() ?? this.store.state().currentIndex,
+    );
+    protected readonly captionItem = computed(
+        () => this.items()[this.captionShownIndex()],
+    );
+
+    private settleTouchNavigation(): void {
+        this.touchSlideMode.set(false);
+        const pending = this.pendingSettle;
+        if (pending) {
+            this.pendingSettle = null;
+            this.store.dispatch({ type: 'TRANSITION_END' });
+            this.runtime.gestureSeam.recordRest?.();
+            this.emitEvent('afterSlide', {
+                index: pending.to,
+                prevIndex: pending.from,
+                fromTouch: false,
+                fromThumb: false,
+            });
+        }
+    }
+
     private commitTouchNavigation(
         target: number,
         direction: SlideDirection,
+        flight = false,
     ): void {
-        this.fromTouch = true;
+        this.fromTouch = !flight;
+        this.flightCommit = flight;
+        if (flight) {
+            // The flight's transition ends when the gesture directive
+            // settles it; record the pair now, not in the render that
+            // follows.
+            this.pendingSettle = {
+                from: this.store.state().currentIndex,
+                to: target,
+            };
+        }
         // A mode that does not follow the finger animates as slide (2.x
         // adds lg-slide for the release animation); the gesture directive
         // restores it via settleTouchNavigation once its spring settles —
@@ -1467,13 +1816,22 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         if (getDragMode(mode) !== mode) {
             this.touchSlideMode.set(true);
         }
+        const from = this.store.state().currentIndex;
         this.navigate(target, direction);
+        if (flight) {
+            this.emitEvent('beforeSlide', {
+                index: target,
+                prevIndex: from,
+                fromTouch: false,
+                fromThumb: false,
+            });
+        }
     }
 
-    // Slide-end bounce (lg-left-end / lg-right-end) — 400ms, 2.x parity.
+    // Slide-end bump: a spring impulse on the current slide, run by the
+    // gesture directive (same frame writer as a drag) through the seam.
     private bounce(side: 'left' | 'right'): void {
-        this.edgeBounce.set(side);
-        this.timers.set(() => this.edgeBounce.set(null), 400);
+        this.runtime.gestureSeam.bumpEdge?.(side === 'right' ? 'next' : 'prev');
     }
 
     private emitEvent<K extends keyof LgEventMap>(
@@ -1596,87 +1954,155 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
 
         const currentIndex = this.store.currentIndex();
         const origin = this.computeOrigin(currentIndex);
-        const transform = origin?.transform ?? null;
-        this.usedZoom = transform !== null;
-        this.runtime.zoomOriginOpen.set(this.usedZoom);
-        this.useStartClass.set(transform === null);
-        if (origin) {
-            this.originAnim.set({
-                index: currentIndex,
-                transform: origin.transform,
-                imageSize: origin.imageSize,
-                boxes: origin.boxes,
-                region: origin.region,
-                dummySrc: origin.dummySrc,
-                stage: 'init',
-            });
-            this.timers.set(() => {
+        const start = (): void => {
+            const transform = origin?.transform ?? null;
+            this.usedZoom = transform !== null;
+            this.runtime.zoomOriginOpen.set(this.usedZoom);
+            this.useStartClass.set(transform === null);
+            const springPose = origin ? this.springFlightPose(origin) : null;
+            this.openKind.set(springPose ? 'spring' : origin ? 'css' : 'fade');
+            if (origin && springPose) {
+                // Flight 2.0: springs on x, y and scale from the thumbnail's
+                // pose, starting now; the slide renders no transform of its
+                // own while the gesture directive writes the frames.
+                this.originAnim.set({
+                    index: currentIndex,
+                    transform: origin.transform,
+                    imageSize: origin.imageSize,
+                    boxes: origin.boxes,
+                    region: origin.region,
+                    dummySrc: origin.dummySrc,
+                    stage: 'run',
+                    spring: true,
+                });
                 this.zoomFromImage.set(true);
-                this.originAnim.update(
-                    (anim) => anim && { ...anim, stage: 'armed' },
-                );
-            }, 10);
-            this.timers.set(() => {
-                this.originAnim.update(
-                    (anim) => anim && { ...anim, stage: 'run' },
-                );
+                // A feature's stage boxes fly with the slide, on the same
+                // springs, from their crop to rest.
+                const tracks: FlightTrack[] = [
+                    ...getOpenFlightTracks(springPose),
+                    ...getBoxFlightTracks(
+                        getOpenBoxStates(this.boxShiftsOf(origin)),
+                        MOTION_SPRINGS.flight,
+                        MOTION_SPRINGS.flightY,
+                    ),
+                ];
                 const land = () => {
-                    this.originSettle = null;
+                    this.openFlight = null;
                     this.originAnim.set(null);
                     this.runtime.zoomOriginOpen.set(false);
-                    // 2.x adds lg-visible once the start animation lands —
-                    // the zoom-from-origin path was missing it entirely.
+                    // The open is over: the outer is visible, as after a fade.
                     this.visible.set(true);
                 };
-                // Land on the flight's own transitionend (fixed offset as
-                // the no-transition fallback): the transition starts at
-                // the first style recalc after the transform reset, which
-                // the gallery's first layout can push past the offset — a
-                // cached image mounted on the offset swaps in over the
-                // still-scaling thumb.
-                const flying = this.outerEl()?.nativeElement.querySelector(
-                    '.lg-item.lg-current',
-                );
-                if (flying) {
-                    this.originSettle = onTransitionSettle(
-                        flying,
-                        'transform',
-                        settings.startAnimationDuration + 100,
-                        land,
-                    );
+                const flyOpen = this.runtime.gestureSeam.flyOpen;
+                if (flyOpen) {
+                    this.openFlight = { tracks, cancel: flyOpen(tracks, land) };
                 } else {
-                    this.timers.set(land, settings.startAnimationDuration);
+                    this.timers.set(land, getOpenFlightDuration());
                 }
-            }, 110);
-        }
-
-        this.timers.set(() => this.phase.set('opening'), 10);
-        this.timers.set(() => {
-            this.phase.set('open');
-            if (!this.usedZoom) {
-                this.visible.set(true);
+            } else if (origin) {
+                this.originAnim.set({
+                    index: currentIndex,
+                    transform: origin.transform,
+                    imageSize: origin.imageSize,
+                    boxes: origin.boxes,
+                    region: origin.region,
+                    dummySrc: origin.dummySrc,
+                    stage: 'init',
+                });
+                this.timers.set(() => {
+                    this.zoomFromImage.set(true);
+                    this.originAnim.update(
+                        (anim) => anim && { ...anim, stage: 'armed' },
+                    );
+                }, 10);
+                this.timers.set(() => {
+                    this.originAnim.update(
+                        (anim) => anim && { ...anim, stage: 'run' },
+                    );
+                    const land = () => {
+                        this.originSettle = null;
+                        this.originAnim.set(null);
+                        this.runtime.zoomOriginOpen.set(false);
+                        // 2.x adds lg-visible once the start animation lands —
+                        // the zoom-from-origin path was missing it entirely.
+                        this.visible.set(true);
+                    };
+                    // Land on the flight's own transitionend (fixed offset as
+                    // the no-transition fallback): the transition starts at
+                    // the first style recalc after the transform reset, which
+                    // the gallery's first layout can push past the offset — a
+                    // cached image mounted on the offset swaps in over the
+                    // still-scaling thumb.
+                    const flying = this.outerEl()?.nativeElement.querySelector(
+                        '.lg-item.lg-current',
+                    );
+                    if (flying) {
+                        this.originSettle = onTransitionSettle(
+                            flying,
+                            'transform',
+                            settings.startAnimationDuration + 100,
+                            land,
+                        );
+                    } else {
+                        this.timers.set(land, settings.startAnimationDuration);
+                    }
+                }, 110);
             }
-        }, 10 + settings.backdropDuration);
-        this.timers.set(
-            () => this.componentsOpen.set(true),
-            settings.zoomFromOrigin ? 100 : settings.backdropDuration,
-        );
 
-        if (this.isBodyContainer()) {
-            this.applyBodyState(settings);
-        }
-        this.bindOpenListeners(settings);
+            // One clock for the chrome: every piece flips now and enters on
+            // its own offset from `--lg-chrome-in`, after the photo.
+            this.timers.set(() => {
+                this.phase.set('opening');
+                this.componentsOpen.set(true);
+            }, 10);
+            this.timers.set(() => {
+                this.phase.set('open');
+                if (!this.usedZoom) {
+                    this.visible.set(true);
+                }
+            }, 10 + settings.backdropDuration);
 
-        if (settings.trapFocus && this.isBodyContainer()) {
-            // Remember where focus came from; restored when the overlay
-            // detaches (dialog pattern). Tab cycling is `cdkTrapFocus`'s job.
-            this.returnFocus =
-                document.activeElement instanceof HTMLElement
-                    ? document.activeElement
-                    : null;
-            this.containerEl()?.nativeElement.focus({ preventScroll: true });
+            if (this.isBodyContainer()) {
+                this.applyBodyState(settings);
+            }
+            this.bindOpenListeners(settings);
+
+            if (settings.trapFocus && this.isBodyContainer()) {
+                // Remember where focus came from; restored when the overlay
+                // detaches (dialog pattern). Tab cycling is `cdkTrapFocus`'s job.
+                this.returnFocus =
+                    document.activeElement instanceof HTMLElement
+                        ? document.activeElement
+                        : null;
+                this.containerEl()?.nativeElement.focus({
+                    preventScroll: true,
+                });
+            }
+            this.emitEvent('afterOpen', undefined);
+        };
+        // The thumbnail the first slide flies with, loaded ahead of the
+        // flight: a thumbnail the memory cache no longer holds (a first
+        // open on a phone) would be fetched again by the flying element and
+        // have nothing to paint for its first frames, the slide flying
+        // empty over the backdrop until the photo lands. The wait is
+        // invisible (the page still shows the grid) and capped.
+        // The slide's own lookup, as the dummy it renders uses.
+        const thumbSrc = origin
+            ? origin.dummySrc ??
+              this.runtime.getDummySrc(currentIndex) ??
+              undefined
+            : undefined;
+        if (thumbSrc) {
+            const thumb = new Image();
+            thumb.src = thumbSrc;
+            whenImageHasPixels(thumb, () => {
+                if (this.phase() === 'pre-open') {
+                    start();
+                }
+            });
+        } else {
+            start();
         }
-        this.emitEvent('afterOpen', undefined);
     }
 
     private beginClose(): void {
@@ -1686,38 +2112,135 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         this.unbindOpenListeners();
         this.removeBodyState();
         this.phase.set('closing');
-        this.visible.set(false);
         this.componentsOpen.set(false);
         this.barsHidden.set(false);
 
         const origin = this.usedZoom
             ? this.computeOrigin(this.store.currentIndex())
             : null;
+        // A swipe-to-close release: the gesture directive flies the slide
+        // on springs seeded with the release velocity, aimed at the
+        // thumbnail's pose or along the throw; the close finishes when
+        // they rest.
+        const seam = this.runtime.gestureSeam;
+        let fling = seam.closeFling;
+        seam.closeFling = undefined;
+        // A close during the open: the flight turns where it is, with the
+        // velocity it has, and starts at once like a fling.
+        // A feature's stage boxes on the close: from rest (or from where
+        // an interrupted open left them) to their crop; boxes an open moved
+        // that the close has no crop for return to rest.
+        const closeBoxes: FlightBoxState[] = (
+            origin ? this.boxShiftsOf(origin) : []
+        ).map((shift) => ({
+            from: { x: 0, y: 0 },
+            velocity: { x: 0, y: 0 },
+            target: { x: shift.x, y: shift.y },
+        }));
+        if (this.openFlight) {
+            const elapsed = this.openFlight.cancel();
+            const { values, velocities } = getFlightStateAt(
+                this.openFlight.tracks,
+                elapsed,
+            );
+            const moved = (this.openFlight.tracks.length - 4) / 2;
+            this.openFlight = null;
+            fling = fling ?? {
+                pose: { x: values[0]!, y: values[1]!, scale: values[2]! },
+                velocity: { x: velocities[0]!, y: velocities[1]! },
+            };
+            for (let i = 0; i < moved; i++) {
+                const from = { x: values[4 + 2 * i]!, y: values[5 + 2 * i]! };
+                const velocity = {
+                    x: velocities[4 + 2 * i]!,
+                    y: velocities[5 + 2 * i]!,
+                };
+                if (closeBoxes[i]) {
+                    closeBoxes[i]!.from = from;
+                    closeBoxes[i]!.velocity = velocity;
+                } else {
+                    closeBoxes.push({ from, velocity, target: { x: 0, y: 0 } });
+                }
+            }
+        }
+        // A button, key or backdrop close with a thumbnail to land on
+        // flies on the exit springs too, from rest, after the chrome.
+        const springClose =
+            !fling && !!origin && !!this.springFlightPose(origin);
+        const flight =
+            fling ??
+            (springClose
+                ? { pose: { x: 0, y: 0, scale: 1 }, velocity: { x: 0, y: 0 } }
+                : undefined);
         // Fly back to the thumbnail, or shrink about the stage centre when
         // there is nothing to fly to (hidden or collapsed trigger, no
         // lgSize, no trigger elements, zoomFromOrigin off).
-        this.originAnim.set({
-            index: this.store.currentIndex(),
-            transform: origin?.transform ?? getCenterCloseTransform(),
-            imageSize: origin?.imageSize,
-            boxes: origin?.boxes,
-            region: origin?.region,
-            dummySrc: origin?.dummySrc,
-            stage: 'run',
-            closing: true,
-            toCenter: !origin,
-        });
-        this.zoomFromImage.set(true);
+        const startFlight = () => {
+            this.exiting.set(false);
+            this.visible.set(false);
+            this.originAnim.set({
+                index: this.store.currentIndex(),
+                transform: origin?.transform ?? getCenterCloseTransform(),
+                imageSize: origin?.imageSize,
+                boxes: origin?.boxes,
+                region: origin?.region,
+                dummySrc: origin?.dummySrc,
+                stage: 'run',
+                closing: true,
+                toCenter: !origin && !flight,
+                fling: !!fling,
+                spring: !!flight,
+            });
+            this.zoomFromImage.set(true);
+        };
         const closeDuration = Math.max(
             settings.startAnimationDuration,
             settings.backdropDuration,
         );
+        // The chrome leaves first, together and faster than it came (see
+        // the stylesheet); the flight starts once it has gone.
+        const exitMs = getChromeTiming(
+            settings.startAnimationDuration,
+            settings.motion,
+        ).exitMs;
 
-        this.timers.set(() => this.finishClose(), closeDuration + 100);
+        if (flight && seam.flyClose) {
+            let finished = false;
+            const finish = () => {
+                if (!finished) {
+                    finished = true;
+                    this.finishClose();
+                }
+            };
+            const go = () => {
+                startFlight();
+                seam.flyClose!(
+                    flight,
+                    origin?.pose ?? null,
+                    finish,
+                    closeBoxes,
+                );
+                // Safety behind the springs' own rest.
+                this.timers.set(finish, (getCloseFlightDuration() + 100) * 4);
+            };
+            if (fling) {
+                // A fling's chrome is already hidden by the drag: the
+                // flight starts now.
+                go();
+            } else {
+                this.exiting.set(true);
+                this.timers.set(go, exitMs);
+            }
+            return;
+        }
+        this.exiting.set(true);
+        this.timers.set(startFlight, exitMs);
+        this.timers.set(() => this.finishClose(), exitMs + closeDuration + 100);
     }
 
     private finishClose(): void {
         this.phase.set('closed');
+        this.exiting.set(false);
         this.originAnim.set(null);
         this.runtime.zoomOriginOpen.set(false);
         this.zoomFromImage.set(false);
@@ -1815,6 +2338,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         // 2.x containerResize: re-measure the media position and notify.
         this.resizeListener = () => {
             this.contentOffsets.set(this.measureOffsets());
+            this.refitTick.update((tick) => tick + 1);
             this.emitEvent('containerResize', {
                 index: this.store.currentIndex(),
             });
@@ -1898,7 +2422,9 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
     // ── Measurements (zoom-from-origin + media position) ──────────────────
 
     /** Toolbar, caption and thumbnail-strip offsets for media (2.x parity). */
-    private measureOffsets(): { top: number; bottom: number } {
+    private measureOffsets(
+        outer: HTMLElement | null = this.outerEl()?.nativeElement ?? null,
+    ): { top: number; bottom: number } {
         // mediumZoom overrides the measurement entirely via the layout seam.
         if (this.mediaPositionOverride) {
             return this.mediaPositionOverride();
@@ -1906,7 +2432,6 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         if (this.settings().allowMediaOverlap) {
             return { top: 0, bottom: 0 };
         }
-        const outer = this.outerEl()?.nativeElement;
         const top = this.toolbarEl()?.nativeElement.clientHeight ?? 0;
         const caption = outer?.querySelector<HTMLElement>(
             '.lg-components .lg-sub-html',
@@ -1956,6 +2481,28 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             width: rect.width,
             height: rect.height,
         };
+    }
+
+    /**
+     * Sharpen on load: the box a loading slide's placeholder fills is the
+     * photo's fitted size between the bars, the box the dummy flies at.
+     */
+    private placeholderBoxFor(
+        index: number,
+        outerFromSlide?: HTMLElement | null,
+    ): ImageSize | null {
+        const item = this.items()[index];
+        const outer = this.outerEl()?.nativeElement ?? outerFromSlide ?? null;
+        if (!item?.lgSize || !outer) {
+            return null;
+        }
+        const rect = outer.getBoundingClientRect();
+        const { top, bottom } = this.measureOffsets(outer);
+        return getPlaceholderBox(
+            parseImageSize(item.lgSize, window.innerWidth),
+            rect.width,
+            rect.height - (top + bottom),
+        );
     }
 
     private computeOrigin(index: number): OriginFlight | null {
@@ -2009,14 +2556,16 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         if (override) {
             return { ...override, imageSize };
         }
+        const originInput = {
+            triggerRect,
+            containerRect,
+            top,
+            bottom,
+            imageSize,
+        };
         return {
-            transform: getOriginTransform({
-                triggerRect,
-                containerRect,
-                top,
-                bottom,
-                imageSize,
-            }),
+            transform: getOriginTransform(originInput),
+            pose: getOriginPose(originInput),
             // The dummy flies at this box: capped at the natural size, so
             // an image smaller than the stage never flies stage-sized.
             imageSize,
@@ -2044,6 +2593,9 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             this.timeline.update((tl) => ({ ...tl, shownIndex: current }));
             return;
         }
+        // The slide changes, animated or not: a refit of the photo that
+        // was current ends (the new slide's rest records at the settle).
+        this.runtime.gestureSeam.endRefit?.();
         if (!this.store.transitioning()) {
             // Index changed without animation (e.g. slides input shrank).
             this.timeline.set({
@@ -2057,8 +2609,10 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         const direction =
             this.store.slideDirection() ??
             (current > previous ? 'next' : 'prev');
-        if (fromTouch) {
-            this.runTouchTransition(previous, current, direction);
+        const flight = this.flightCommit;
+        this.flightCommit = false;
+        if (fromTouch || flight) {
+            this.runTouchTransition(previous, current, direction, flight);
             return;
         }
         this.runTransition(previous, current, direction);
@@ -2074,13 +2628,18 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
         from: number,
         to: number,
         direction: SlideDirection,
+        flight = false,
     ): void {
-        this.emitEvent('beforeSlide', {
-            index: to,
-            prevIndex: from,
-            fromTouch: true,
-            fromThumb: false,
-        });
+        // A flight emitted beforeSlide at its commit (see
+        // commitTouchNavigation), independent of when this render lands.
+        if (!flight) {
+            this.emitEvent('beforeSlide', {
+                index: to,
+                prevIndex: from,
+                fromTouch: true,
+                fromThumb: false,
+            });
+        }
         const count = this.store.slidesCount();
         const loop = this.store.loop();
         const positions: Record<number, 'prev' | 'next'> = {};
@@ -2107,8 +2666,14 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
             noTrans: false,
             progressIndex: null,
         });
+        if (flight) {
+            // Bookkept at the commit (see commitTouchNavigation): the
+            // engine may rest before this render lands.
+            return;
+        }
         this.timers.set(() => {
             this.store.dispatch({ type: 'TRANSITION_END' });
+            this.runtime.gestureSeam.recordRest?.();
             this.emitEvent('afterSlide', {
                 index: to,
                 prevIndex: from,
@@ -2147,6 +2712,7 @@ export class LgGalleryComponent implements LgGalleryHandle, OnDestroy {
                     progressIndex: null,
                 }));
                 this.store.dispatch({ type: 'TRANSITION_END' });
+                this.runtime.gestureSeam.recordRest?.();
                 this.emitEvent('afterSlide', {
                     index: to,
                     prevIndex: from,

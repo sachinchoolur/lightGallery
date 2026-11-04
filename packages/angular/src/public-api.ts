@@ -65,3 +65,15 @@ export type {
 } from './lib/types';
 
 export { runSprings, type SpringTrack } from './lib/spring-runner';
+export {
+    createCounterRoll,
+    createRingDriver,
+    createWormDriver,
+    type CounterRollDriver,
+    type IndicatorMove,
+    type RingDriver,
+    type RingDriverOptions,
+    type WormDriver,
+    type WormDriverOptions,
+} from './lib/indicator-runners';
+export { getSpringTransition, supportsLinearEasing } from './lib/spring-easing';

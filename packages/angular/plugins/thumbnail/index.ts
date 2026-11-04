@@ -16,8 +16,10 @@ import {
     clampThumbTranslate,
     getActiveThumbTranslate,
     getElasticThumbTranslate,
+    getNavSpring,
     getScrubThumbIndex,
     getThumbCorridorWindow,
+    getThumbLeft,
     getThumbTotalWidth,
     getThumbWindow,
     getVideoInfo,
@@ -34,6 +36,8 @@ import {
     type LgFeature,
     type LgGalleryItem,
     runSprings,
+    getSpringTransition,
+    createRingDriver,
     LgCiComponent,
     resolveIconSlot,
 } from '@lightgallery/angular';
@@ -57,9 +61,9 @@ export interface ThumbnailSettings {
     currentPagerPosition: ThumbPagerPosition;
     /** Strip alignment when the thumbs are narrower than the gallery. */
     alignThumbnails: 'left' | 'middle' | 'right';
-    /** Width of each thumbnail (px). */
+    /** Width of each thumbnail (px): 100; 60 on mobile devices through the default `mobileSettings`. */
     thumbWidth: number;
-    /** Height of each thumbnail (CSS length). */
+    /** Height of each thumbnail (CSS length): '80px'; '48px' on mobile devices through the default `mobileSettings`. */
     thumbHeight: string;
     /** Spacing between thumbnails (px). */
     thumbMargin: number;
@@ -133,8 +137,11 @@ type ThumbnailResolved = ThumbnailSettings & {
                     animate()
                         ? dragging() || instantOpen()
                             ? '0ms'
-                            : settings().speed + 'ms'
+                            : stripTransition().duration + 'ms'
                         : null
+                "
+                [style.transition-timing-function]="
+                    animate() ? stripTransition().easing : null
                 "
                 [style.transform]="animate() ? trackTransform() : null"
                 (pointerdown)="onPointerDown($event)"
@@ -180,6 +187,18 @@ type ThumbnailResolved = ThumbnailSettings & {
                     [style.float]="isRtl() ? 'right' : 'left'"
                 ></div>
                 } }
+                <!-- The ring that marks the current thumb: it reads the
+                     navigation's travel and glides on a thumb press.
+                     Styles only, per frame, no change detection. -->
+                <span
+                    #ring
+                    class="lg-thumb-ring"
+                    aria-hidden="true"
+                    [style.height]="settings().thumbHeight"
+                    ><i class="lg-thumb-ring-cap"></i
+                    ><i class="lg-thumb-ring-rail"></i
+                    ><i class="lg-thumb-ring-cap"></i
+                ></span>
             </div>
         </div>
         }
@@ -197,6 +216,20 @@ export class LgThumbnailStripComponent {
     private readonly stripOuter =
         viewChild<ElementRef<HTMLDivElement>>('stripOuter');
     private readonly track = viewChild<ElementRef<HTMLDivElement>>('track');
+    private readonly ringEl = viewChild<ElementRef<HTMLSpanElement>>('ring');
+    private readonly ring = createRingDriver({
+        el: () => this.ringEl()?.nativeElement ?? null,
+        thumbWidth: () => this.settings().thumbWidth,
+        xAt: (position) =>
+            getThumbLeft(
+                position,
+                this.settings().thumbWidth,
+                this.settings().thumbMargin,
+                this.totalWidth(),
+                this.isRtl() ? 'rtl' : 'ltr',
+            ),
+        motion: () => this.ctx.settings().motion,
+    });
 
     private readonly stripWidth = signal(0);
     protected stripWidthValue(): number {
@@ -204,6 +237,11 @@ export class LgThumbnailStripComponent {
     }
     protected readonly translate = signal(0);
     protected readonly dragging = signal(false);
+    // The strip travels on the navigation spring: the same curve family
+    // as the finger's release, within 1% at `speed`.
+    protected readonly stripTransition = computed(() =>
+        getSpringTransition(getNavSpring(this.settings().speed)),
+    );
     // The strip's first positioning belongs to the open flight: a
     // gallery opened from a thumbnail far down the strip would slide
     // it across while the image is still flying in.
@@ -319,7 +357,29 @@ export class LgThumbnailStripComponent {
                 );
             }
         });
+        const unsubscribePosition = this.ctx.subscribePosition((travel) =>
+            this.ring.onTravel(travel),
+        );
+        // A navigation that is not a travel (a thumb press, a far jump)
+        // glides the ring there; a scrub's steps place it; the open
+        // places it.
+        effect(() => {
+            const index = this.currentIndex();
+            const open = this.ctx.state().open;
+            this.ringEl();
+            this.totalWidth();
+            this.isRtl();
+            if (this.ctx.travelInProgress()) {
+                return;
+            }
+            this.ring.move(
+                index,
+                untracked(() => this.scrubSession) || !open ? 'jump' : 'glide',
+            );
+        });
         inject(DestroyRef).onDestroy(() => {
+            unsubscribePosition();
+            this.ring.stop();
             clearTimeout(this.instantTimer);
             window.removeEventListener('resize', this.resizeListener);
             if (this.measureTimer) {

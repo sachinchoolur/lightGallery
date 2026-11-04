@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 import {
     getOriginCropFlight,
+    getOriginPose,
     getOriginTransform,
     getOriginWindow,
     isWholeImage,
@@ -149,6 +150,7 @@ export function resolveOriginCropFlight(
     if (!cropped) {
         return {
             transform: getOriginTransform({ ...stage, imageSize }),
+            pose: getOriginPose({ ...stage, imageSize }),
             region: origin.region,
             dummySrc,
         };
@@ -160,7 +162,9 @@ export function resolveOriginCropFlight(
     });
     return {
         transform: crop.transform,
+        pose: crop.pose,
         boxes: { outer: crop.outer, inner: crop.inner },
+        boxShifts: { outer: crop.outerShift, inner: crop.innerShift },
         region: origin.region,
         dummySrc,
     };
@@ -225,6 +229,13 @@ export class LgOriginCropStageComponent {
             const boxes = anim?.boxes;
             if (!anim || !boxes) {
                 return [BOX, BOX];
+            }
+            if (anim.spring) {
+                // A spring flight writes the boxes' translation each frame
+                // (the gesture directive, with the slide's): they crop,
+                // nothing else.
+                const cropping = { ...BOX, overflow: 'hidden' };
+                return [cropping, cropping];
             }
             const atCrop = !!anim.closing || anim.stage !== 'run';
             const transitioning = anim.stage !== 'init';
