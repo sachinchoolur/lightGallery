@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest';
 
 import {
     getEdgeFrictionedDelta,
+    getRubberBand,
     getHorizontalDragTransforms,
     getSwipeAxis,
+    getCaughtReleaseVerdict,
     getSwipeReleaseVerdict,
     getVerticalDragEffects,
     removePointer,
     resolveSwipeTarget,
     shouldCloseOnVerticalDrag,
     upsertPointer,
+    getCloseDragEffects,
+    completesDoubleTap,
+    isDoubleTap,
+    tapHasMoved,
 } from './gestures';
 
 describe('getSwipeAxis', () => {
@@ -259,5 +265,155 @@ describe('direction-aware gestures (rtl)', () => {
         expect(rtl.current).toBe(ltr.current);
         expect(rtl.prev).toBe(ltr.next);
         expect(rtl.next).toBe(ltr.prev);
+    });
+});
+
+describe('getRubberBand', () => {
+    it('answers a small pull sooner and refuses a long one', () => {
+        // The plan's numbers on a 390 px phone.
+        expect(Math.round(getRubberBand(20, 390))).toBe(11);
+        expect(Math.round(getRubberBand(600, 390))).toBe(179);
+        // Against the linear 0.35 band: 7 and 210.
+        expect(getRubberBand(20, 390)).toBeGreaterThan(20 * 0.35);
+        expect(getRubberBand(600, 390)).toBeLessThan(600 * 0.35);
+    });
+
+    it('never reaches the limit and keeps the sign', () => {
+        expect(getRubberBand(1e9, 390)).toBeLessThan(390);
+        expect(getRubberBand(-1e9, 390)).toBeGreaterThan(-390);
+        expect(getRubberBand(-20, 390)).toBeCloseTo(-getRubberBand(20, 390), 9);
+        expect(getRubberBand(0, 390)).toBe(0);
+        expect(getRubberBand(50, 0)).toBe(0);
+    });
+
+    it('is monotonic and starts at the stiffness slope', () => {
+        let last = 0;
+        for (let x = 1; x <= 2000; x += 7) {
+            const y = getRubberBand(x, 390);
+            expect(y).toBeGreaterThan(last);
+            expect(y).toBeLessThan(x);
+            last = y;
+        }
+        // The first pixel moves by the stiffness (0.55): sooner than the
+        // old 0.35, and the slope only falls from there.
+        expect(getRubberBand(0.001, 390) / 0.001).toBeCloseTo(0.55, 2);
+    });
+
+    it('drives the slide edges once a width is given', () => {
+        expect(
+            getEdgeFrictionedDelta(100, false, true, 'ltr', 390),
+        ).toBeCloseTo(getRubberBand(100, 390), 9);
+        expect(
+            getEdgeFrictionedDelta(-100, true, false, 'ltr', 390),
+        ).toBeCloseTo(getRubberBand(-100, 390), 9);
+        expect(getEdgeFrictionedDelta(100, true, false, 'ltr', 390)).toBe(100);
+        // RTL mirrors which edge is the wall.
+        expect(
+            getEdgeFrictionedDelta(100, true, false, 'rtl', 390),
+        ).toBeCloseTo(getRubberBand(100, 390), 9);
+        // Without a width the legacy linear band remains.
+        expect(getEdgeFrictionedDelta(100, false, true)).toBe(35);
+    });
+});
+
+describe('getCloseDragEffects', () => {
+    it('follows the finger on both axes and shrinks with the distance', () => {
+        const e = getCloseDragEffects(60, 80, 400, 800);
+        expect(e.x).toBe(60);
+        expect(e.y).toBe(80);
+        // distance 100: scale 1 − 100/800, backdrop 1 − 100/800
+        expect(e.scale).toBeCloseTo(0.875, 9);
+        expect(e.backdropOpacity).toBeCloseTo(0.875, 9);
+        expect(e.transform).toBe(
+            'translate3d(60px, 80px, 0px) scale3d(0.875, 0.875, 1)',
+        );
+        expect(e.hideUi).toBe(false);
+        expect(getCloseDragEffects(0, 200, 400, 800).hideUi).toBe(true);
+    });
+
+    it('matches the vertical-only effects when x is zero', () => {
+        const a = getCloseDragEffects(0, 150, 400, 800);
+        const b = getVerticalDragEffects(150, 400, 800);
+        expect(a.transform).toBe(b.transform);
+        expect(a.backdropOpacity).toBe(b.backdropOpacity);
+        expect(a.hideUi).toBe(b.hideUi);
+    });
+});
+
+describe('getCaughtReleaseVerdict', () => {
+    const release = (
+        heading: 'to' | 'from',
+        projectedTravel: number,
+        swipe: 'next' | 'prev' | 'stay',
+        direction: 'next' | 'prev' = 'next',
+    ) =>
+        getCaughtReleaseVerdict({ heading, projectedTravel, swipe, direction });
+
+    it('lands past the midpoint and goes back short of it, by momentum', () => {
+        expect(release('to', 0.6, 'stay')).toBe('land');
+        expect(release('to', 0.4, 'stay')).toBe('back');
+        expect(release('from', 0.1, 'stay')).toBe('back');
+        expect(release('from', 0.7, 'stay')).toBe('land');
+    });
+
+    it('counts a swipe one slide on from where the flight was heading', () => {
+        // Heading for the far slide: on goes beyond it, back goes back.
+        expect(release('to', 1.2, 'next')).toBe('beyond');
+        expect(release('to', 0.2, 'next')).toBe('beyond');
+        expect(release('to', 0.9, 'prev')).toBe('back');
+        // Sent back (or snapping back): back goes behind the slide it
+        // left, on lands on the far slide.
+        expect(release('from', -0.3, 'prev')).toBe('behind');
+        expect(release('from', 0.6, 'prev')).toBe('behind');
+        expect(release('from', 0.3, 'next')).toBe('land');
+    });
+
+    it('reads the direction of a flight going backwards', () => {
+        expect(release('to', 1.3, 'prev', 'prev')).toBe('beyond');
+        expect(release('to', 0.9, 'next', 'prev')).toBe('back');
+        expect(release('from', 0.2, 'next', 'prev')).toBe('behind');
+    });
+});
+
+describe('double tap', () => {
+    const tap = (
+        over: Partial<Parameters<typeof completesDoubleTap>[0]> = {},
+    ) => ({
+        x: 100,
+        y: 100,
+        t: 1000,
+        moved: false,
+        lifted: true,
+        ...over,
+    });
+
+    it('may double a lifted, unmoved tap landed on within the window and the radius', () => {
+        expect(isDoubleTap(tap(), { x: 110, y: 95, t: 1250 })).toBe(true);
+        expect(isDoubleTap(tap(), { x: 100, y: 100, t: 1300 })).toBe(true);
+    });
+
+    it('refuses a touch that moved, is still down, or is too old or too far', () => {
+        expect(
+            isDoubleTap(tap({ moved: true }), { x: 100, y: 100, t: 1100 }),
+        ).toBe(false);
+        expect(
+            isDoubleTap(tap({ lifted: false }), { x: 100, y: 100, t: 1100 }),
+        ).toBe(false);
+        expect(isDoubleTap(tap(), { x: 100, y: 100, t: 1301 })).toBe(false);
+        expect(isDoubleTap(tap(), { x: 140, y: 100, t: 1100 })).toBe(false);
+        expect(isDoubleTap(undefined, { x: 100, y: 100, t: 1100 })).toBe(false);
+    });
+
+    it('completes at the second touch lifting still and soon, never after a pan or a press', () => {
+        expect(completesDoubleTap(tap({ lifted: false }), 1080)).toBe(true);
+        expect(
+            completesDoubleTap(tap({ lifted: false, moved: true }), 1080),
+        ).toBe(false);
+        expect(completesDoubleTap(tap({ lifted: false }), 1301)).toBe(false);
+    });
+
+    it('reads a travel past the tap slop as a move', () => {
+        expect(tapHasMoved({ x: 100, y: 100 }, 110, 110)).toBe(false);
+        expect(tapHasMoved({ x: 100, y: 100 }, 116, 100)).toBe(true);
     });
 });

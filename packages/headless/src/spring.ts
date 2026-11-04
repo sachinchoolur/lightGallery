@@ -98,3 +98,97 @@ export function isSpringSettled(
         Math.abs(state.velocity) < restVelocity
     );
 }
+
+/** A release sampled ahead of time: the position at each sample time. */
+export interface SpringSamples {
+    /** Total duration, ms: the last sample time. */
+    duration: number;
+    /** Sample times, ms, from 0; dense at first, coarser along the tail. */
+    times: number[];
+    /** The position at each time; the last one is the target. */
+    positions: number[];
+}
+
+export interface SampleReleaseOptions {
+    /** The sampling interval at the start, ms. */
+    stepMs?: number;
+    /** Rest bands, in the spring's own units (see `isSpringSettled`). */
+    restDelta?: number;
+    restVelocity?: number;
+    /** A safety cap on the sampled duration, ms. */
+    maxMs?: number;
+}
+
+/**
+ * The interval between samples `elapsedMs` into a release: the spring
+ * bends most as it leaves, where a straight segment between samples
+ * would cut its curve, and runs nearly straight along its tail. The
+ * base step holds for the first twenty steps, doubles for the next
+ * twenty and doubles again after that.
+ */
+export function sampleStepAt(elapsedMs: number, stepMs: number): number {
+    if (elapsedMs < stepMs * 20) {
+        return stepMs;
+    }
+    if (elapsedMs < stepMs * 40) {
+        return stepMs * 2;
+    }
+    return stepMs * 4;
+}
+
+/**
+ * Sample a release in advance: once the finger lifts the rest of the
+ * motion is decided, and the closed form gives the position at every
+ * sample. A renderer turns the samples into a compositor animation so a
+ * busy main thread cannot stall the motion; `springStateAt` tells where
+ * it is at any instant for a grab or a retarget.
+ */
+export function sampleRelease(
+    from: number,
+    velocity: number,
+    target: number,
+    config: SpringConfig = {},
+    {
+        stepMs = 8,
+        restDelta,
+        restVelocity,
+        maxMs = 5000,
+    }: SampleReleaseOptions = {},
+): SpringSamples {
+    const times = [0];
+    const positions = [from];
+    let state: SpringState = { position: from, velocity };
+    let elapsed = 0;
+    for (;;) {
+        if (isSpringSettled(state, target, restDelta, restVelocity)) {
+            break;
+        }
+        const step = sampleStepAt(elapsed, stepMs);
+        if (elapsed + step > maxMs) {
+            break;
+        }
+        state = stepSpring(state, target, step, config);
+        elapsed += step;
+        times.push(elapsed);
+        positions.push(state.position);
+    }
+    // Rest exactly on the target: the compositor holds the last frame.
+    positions[positions.length - 1] = target;
+    return { duration: elapsed, times, positions };
+}
+
+/** The spring's state `tMs` after a release from `from` at `velocity`. */
+export function springStateAt(
+    from: number,
+    velocity: number,
+    target: number,
+    config: SpringConfig = {},
+    tMs: number,
+): SpringState {
+    return stepSpring(
+        { position: from, velocity },
+        target,
+        Math.max(tMs, 0),
+        config,
+    );
+}

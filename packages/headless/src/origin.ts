@@ -126,6 +126,28 @@ export interface OriginTransformInput {
  * open animation and the end point of the close animation.
  */
 export function getOriginTransform(input: OriginTransformInput): string {
+    return formatOriginPose(getOriginPose(input));
+}
+
+/** A pose as the CSS transform the flights write: translate, then scale. */
+export function formatOriginPose({ x, y, scaleX, scaleY }: OriginPose): string {
+    return `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+}
+
+/** The origin flight's pose as numbers: the slide's translate and scale on the trigger. */
+export interface OriginPose {
+    x: number;
+    y: number;
+    scaleX: number;
+    scaleY: number;
+}
+
+/**
+ * The numbers behind `getOriginTransform`: where the centred slide has
+ * to translate and scale to sit on the trigger rect. A spring flight
+ * animates these directly.
+ */
+export function getOriginPose(input: OriginTransformInput): OriginPose {
     const { triggerRect, containerRect, top, bottom, imageSize } = input;
 
     const availableWidth = containerRect.width;
@@ -138,8 +160,10 @@ export function getOriginTransform(input: OriginTransformInput): string {
     const y =
         (availableHeight - triggerRect.height) / 2 - triggerRect.top + top;
 
-    const scaleX = triggerRect.width / imageSize.width;
-    const scaleY = triggerRect.height / imageSize.height;
-
-    return `translate3d(${-x}px, ${-y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`;
+    return {
+        x: -x,
+        y: -y,
+        scaleX: triggerRect.width / imageSize.width,
+        scaleY: triggerRect.height / imageSize.height,
+    };
 }

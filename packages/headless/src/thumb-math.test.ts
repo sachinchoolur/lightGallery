@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
     clampThumbTranslate,
     getActiveThumbTranslate,
+    getElasticThumbTranslate,
     getScrubThumbIndex,
     getScrubThumbTranslate,
     getThumbCorridorWindow,
     getThumbTotalWidth,
     getThumbWindow,
 } from './thumb-math';
+import { getRubberBand } from './gestures';
 
 // 100px thumbs + 5px margin → 105px unit; 420px strip shows 4 units.
 const GEOMETRY = {
@@ -225,5 +227,25 @@ describe('getScrubThumbIndex / getScrubThumbTranslate', () => {
         // Strip fits the viewport: no travel, no scrubbing.
         expect(getScrubThumbIndex(100, 400, 420, 5)).toBe(0);
         expect(getScrubThumbTranslate(3, 400, 420, 5)).toBe(0);
+    });
+});
+
+describe('getElasticThumbTranslate with the edge wall', () => {
+    it('meets the wall past either edge with the strip width as the limit', () => {
+        // total 2000, strip 500: bounds [0, 1500].
+        expect(getElasticThumbTranslate(-100, 2000, 500)).toBeCloseTo(
+            getRubberBand(-100, 500),
+            9,
+        );
+        expect(getElasticThumbTranslate(1600, 2000, 500)).toBeCloseTo(
+            1500 + getRubberBand(100, 500),
+            9,
+        );
+        expect(getElasticThumbTranslate(700, 2000, 500)).toBe(700);
+        expect(getElasticThumbTranslate(-1e6, 2000, 500)).toBeGreaterThan(-500);
+    });
+
+    it('keeps the legacy linear band when a friction is passed', () => {
+        expect(getElasticThumbTranslate(-100, 2000, 500, 0.35)).toBe(-35);
     });
 });

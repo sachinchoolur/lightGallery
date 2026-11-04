@@ -134,6 +134,21 @@ export function getRotatedVisualSize(
     const scale = /scale3d\((-?\d+(?:\.\d+)?)/.exec(transform);
     const fit = scale?.[1] ? Math.abs(parseFloat(scale[1])) : 1;
     const degrees = rotate?.[1] ? parseFloat(rotate[1]) : 0;
+    return getRotatedVisualSizeFor(width, height, degrees, fit);
+}
+
+/**
+ * The same footprint from the numbers: the pose a turn settles on,
+ * before the wrapper shows it (a release's bounds come from the target,
+ * never from a transform mid-flight). Quarter turns swap the axes; any
+ * other angle reads as the layout box, as the parser does.
+ */
+export function getRotatedVisualSizeFor(
+    width: number,
+    height: number,
+    degrees: number,
+    fit: number = 1,
+): { width: number; height: number } {
     const normalized = ((degrees % 360) + 360) % 360;
     return normalized === 90 || normalized === 270
         ? { width: height * fit, height: width * fit }

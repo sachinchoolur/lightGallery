@@ -110,6 +110,14 @@ export interface GalleryItem<TCaption = unknown> {
 
     /** mediumZoom plugin: per-item backdrop color. */
     lgBackgroundColor?: string;
+
+    /**
+     * Autoplay plugin, `kenBurns`: the point on the photo the dwell's
+     * drift scales toward, as fractions of its width and height (0..1).
+     * The centre when unset.
+     * @version 3.3
+     */
+    focalPoint?: { x: number; y: number };
 }
 
 export type SlideType = 'image' | 'video' | 'iframe';

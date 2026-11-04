@@ -5,6 +5,8 @@
  * pan bounds. The React plugin writes the resulting transforms to the DOM.
  */
 
+import { getRubberBand } from './gestures';
+
 export interface ZoomPan {
     x: number;
     y: number;
@@ -108,6 +110,36 @@ export function clampPanToStage(
 }
 
 /**
+ * A pan while the finger holds the image, with the edge wall past the
+ * pan bounds: inside the bounds it passes through; beyond them the
+ * overshoot meets `getRubberBand` with the stage size as the limit, so
+ * the image stretches instead of stopping dead and never leaves the
+ * stage. Same floor rule as `clampPanToStage`. The release still clamps.
+ */
+export function rubberBandPanToStage(
+    pan: ZoomPan,
+    bounds: PanBounds,
+    stageBottomExtra: number,
+    stageWidth: number,
+    stageHeight: number,
+): ZoomPan {
+    const floorY = Math.min(-bounds.maxY + stageBottomExtra, bounds.maxY);
+    const band = (value: number, min: number, max: number, limit: number) => {
+        if (value > max) {
+            return max + getRubberBand(value - max, limit);
+        }
+        if (value < min) {
+            return min + getRubberBand(value - min, limit);
+        }
+        return value;
+    };
+    return {
+        x: band(pan.x, -bounds.maxX, bounds.maxX, stageWidth),
+        y: band(pan.y, floorY, bounds.maxY, stageHeight),
+    };
+}
+
+/**
  * Pan during a pinch: the focal zoom projection translated by the
  * midpoint's travel — the image point between the fingers stays
  * between the fingers wherever they go (iOS fused
@@ -132,29 +164,44 @@ export function getPointerDistance(
     a: { x: number; y: number },
     b: { x: number; y: number },
 ): number {
-    return Math.sqrt(
-        (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y),
-    );
+    return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
 }
 
 /**
- * Continuous resistance below fit scale — replaces the 2.x hard 0.5
- * floor: past the boundary the scale keeps moving at 15% per unit.
+ * How far a pinch may squeeze the image below fit, as a fraction of
+ * the fit scale: the limit of the edge wall the scale meets there,
+ * approached and never reached. A feel constant.
+ */
+export const PINCH_UNDER_LIMIT = 0.5;
+
+/**
+ * How far a pinch may stretch the image past actual size, as a
+ * fraction of the actual-size scale: the limit of the edge wall above.
+ * A feel constant; `infiniteZoom` removes the boundary.
+ */
+export const PINCH_OVER_LIMIT = 0.5;
+
+/**
+ * @deprecated The pinch meets the edge wall below fit
+ * (`PINCH_UNDER_LIMIT`); nothing reads this slope any more.
  */
 export const PINCH_UNDER_FRICTION = 0.15;
 
 /**
- * Very stiff resistance beyond actual size instead of a hard stop;
- * the release spring lands back inside bounds. `infiniteZoom` disables
- * this boundary entirely.
+ * @deprecated The pinch meets the edge wall past actual size
+ * (`PINCH_OVER_LIMIT`); nothing reads this slope any more.
  */
 export const PINCH_OVER_FRICTION = 0.05;
 
 /**
- * Scale during a pinch: proportional to the distance ratio, with
- * friction (not clamps) at both boundaries. When pinch-to-close is
- * armed, the under-fit squeeze is free — the shrink IS the close
- * affordance; the release verdict is {@link shouldCloseOnPinch}.
+ * Scale during a pinch: proportional to the distance ratio, with the
+ * edge wall (not a clamp) at both boundaries. Past fit or past actual
+ * size the overshoot, in scale units, meets `getRubberBand` with the
+ * limit of that side, the same wall the slide edges and the thumbnail
+ * strip use: a small squeeze answers at once, a long one is refused,
+ * and the scale never reaches the limit. When pinch-to-close is armed,
+ * the under-fit squeeze is free: the shrink IS the close affordance;
+ * the release verdict is {@link shouldCloseOnPinch}.
  */
 export function getPinchScale(
     startDistance: number,
@@ -169,11 +216,11 @@ export function getPinchScale(
     }
     let scale = (currentDistance / startDistance) * startScale;
     if (scale < 1 && !pinchToCloseArmed) {
-        scale = 1 + (scale - 1) * PINCH_UNDER_FRICTION;
+        scale = 1 + getRubberBand(scale - 1, PINCH_UNDER_LIMIT);
     }
     const cap = Math.max(maxScale, 1);
     if (!infiniteZoom && scale > cap) {
-        scale = cap + (scale - cap) * PINCH_OVER_FRICTION;
+        scale = cap + getRubberBand(scale - cap, PINCH_OVER_LIMIT * cap);
     }
     return scale;
 }
@@ -190,10 +237,13 @@ export function shouldCloseOnPinch(input: {
     maxGestureScale: number;
     pinchToClose: boolean;
     closable: boolean;
+    /** The gesture twisted past the rotate lock: a turn, never a dismissal. */
+    twisted?: boolean;
 }): boolean {
     return (
         input.pinchToClose &&
         input.closable &&
+        !input.twisted &&
         input.scale < 1 &&
         input.maxGestureScale <= 1
     );

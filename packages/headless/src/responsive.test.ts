@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
     awaitDecode,
+    whenImageHasPixels,
     getActualSizeWidth,
     matchesMedia,
     parseSrcset,
@@ -279,7 +280,7 @@ describe('decode gate', () => {
     it('falls back to the timeout when decode never settles', async () => {
         vi.useFakeTimers();
         const pending = awaitDecode(
-            { decode: () => new Promise(() => {}) },
+            { decode: () => new Promise(() => undefined) },
             50,
         );
         let resolved = false;
@@ -290,6 +291,57 @@ describe('decode gate', () => {
         expect(resolved).toBe(false);
         await vi.advanceTimersByTimeAsync(2);
         expect(resolved).toBe(true);
+        vi.useRealTimers();
+    });
+});
+
+describe('whenImageHasPixels', () => {
+    it('runs at once without decode() or with pixels already', () => {
+        let ran = 0;
+        whenImageHasPixels({}, () => ran++);
+        whenImageHasPixels(
+            {
+                decode: () => new Promise(() => undefined),
+                complete: true,
+                naturalWidth: 240,
+            },
+            () => ran++,
+        );
+        expect(ran).toBe(2);
+    });
+
+    it('waits for decode() when the pixels are not there yet, capped', async () => {
+        vi.useFakeTimers();
+        let ran = 0;
+        let resolve!: () => void;
+        whenImageHasPixels(
+            {
+                decode: () => new Promise<void>((r) => (resolve = r)),
+                complete: false,
+                naturalWidth: 0,
+            },
+            () => ran++,
+            300,
+        );
+        expect(ran).toBe(0);
+        resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(ran).toBe(1);
+        // The cap: a decode that never settles does not hold the open.
+        whenImageHasPixels(
+            {
+                decode: () => new Promise(() => undefined),
+                complete: false,
+                naturalWidth: 0,
+            },
+            () => ran++,
+            300,
+        );
+        vi.advanceTimersByTime(299);
+        expect(ran).toBe(1);
+        vi.advanceTimersByTime(1);
+        expect(ran).toBe(2);
         vi.useRealTimers();
     });
 });

@@ -8,7 +8,13 @@
  * plain numbers in. The core flight (`origin.ts`) never imports this.
  */
 
-import { isUsableOriginRect, type ImageSize, type RectLike } from './origin';
+import {
+    formatOriginPose,
+    isUsableOriginRect,
+    type ImageSize,
+    type OriginPose,
+    type RectLike,
+} from './origin';
 
 /** A region of an image as fractions of its width and height (0..1). */
 export interface FractionRect {
@@ -373,6 +379,15 @@ export interface OriginCropFlight {
 
     /** The inner stage box: its top-left corner on the trigger's. */
     inner: string;
+
+    /** The slide's pose on the thumbnail, the numbers behind `transform`: a spring flight animates these. */
+    pose: OriginPose;
+
+    /** The outer box's shift at the crop, px (0 at rest), the numbers behind `outer`. */
+    outerShift: { x: number; y: number };
+
+    /** The inner box's shift at the crop, px (0 at rest), the numbers behind `inner`. */
+    innerShift: { x: number; y: number };
 }
 
 /**
@@ -415,9 +430,13 @@ export function getOriginCropFlight(
     const x = (triggerRect.width - stageWidth) / 2 - windowX * scaleX;
     const y = (triggerRect.height - stageHeight) / 2 - windowY * scaleY;
 
+    const pose = { x, y, scaleX, scaleY };
     return {
-        transform: `translate3d(${x}px, ${y}px, 0) scale3d(${scaleX}, ${scaleY}, 1)`,
+        transform: formatOriginPose(pose),
         outer: `translate3d(${outerX}px, ${outerY}px, 0)`,
         inner: `translate3d(${innerX}px, ${innerY}px, 0)`,
+        pose,
+        outerShift: { x: outerX, y: outerY },
+        innerShift: { x: innerX, y: innerY },
     };
 }

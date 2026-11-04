@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    applyZoom,
-    initialZoomSlice,
-} from './plugin-slices';
+import { applyZoom, initialZoomSlice } from './plugin-slices';
 import {
     clampPan,
     clampScale,
@@ -15,7 +12,9 @@ import {
     getPointZoomPan,
     getPointerDistance,
     shouldCloseOnPinch,
+    rubberBandPanToStage,
 } from './zoom-math';
+import { getRubberBand } from './gestures';
 import {
     clampThumbTranslate,
     getActiveThumbTranslate,
@@ -69,14 +68,16 @@ describe('scale math', () => {
     it('extends the pan-up floor by the vacated components strip', () => {
         const bounds = { maxX: 300, maxY: 200 };
         // No strip: plain symmetric clamp.
-        expect(
-            clampPanToStage({ x: 500, y: -500 }, bounds, 0),
-        ).toEqual({ x: 300, y: -200 });
+        expect(clampPanToStage({ x: 500, y: -500 }, bounds, 0)).toEqual({
+            x: 300,
+            y: -200,
+        });
         // 120px strip: pan-up stops 120px earlier (image bottom flush
         // with the SCREEN bottom); downward bound unchanged.
-        expect(
-            clampPanToStage({ x: 0, y: -500 }, bounds, 120),
-        ).toEqual({ x: 0, y: -80 });
+        expect(clampPanToStage({ x: 0, y: -500 }, bounds, 120)).toEqual({
+            x: 0,
+            y: -80,
+        });
         expect(clampPanToStage({ x: 0, y: 500 }, bounds, 120)).toEqual({
             x: 0,
             y: 200,
@@ -125,19 +126,34 @@ describe('scale math', () => {
         expect(getPinchScale(0, 200, 1.5, 3, false)).toBe(1.5);
     });
 
-    it('resists past both boundaries with friction, not clamps', () => {
-        // Beyond actual size: raw 5 vs cap 3 → 3 + 2·0.05 (very stiff).
-        expect(getPinchScale(100, 500, 1, 3, false)).toBeCloseTo(3.1, 10);
-        // infiniteZoom disables the upper boundary entirely.
-        expect(getPinchScale(100, 500, 1, 3, true)).toBe(5);
-        // Below fit (close disarmed): raw 0.1 → 1 − 0.9·0.15.
-        expect(getPinchScale(100, 10, 1, 3, false)).toBeCloseTo(0.865, 10);
-        // Armed pinch-to-close squeezes freely below fit.
-        expect(getPinchScale(100, 10, 1, 3, false, true)).toBeCloseTo(
-            0.1,
+    it('meets the edge wall past both boundaries, not a clamp', () => {
+        // Beyond actual size: raw 5 at cap 3 is 2 past it; the wall's
+        // limit above is half the cap.
+        expect(getPinchScale(100, 500, 1, 3, false)).toBeCloseTo(
+            3 + getRubberBand(2, 1.5),
             10,
         );
-        // Friction engages only below fit — in-range scale is untouched.
+        expect(getPinchScale(100, 500, 1, 3, false)).toBeGreaterThan(3);
+        // Never the limit, however far the fingers spread.
+        expect(getPinchScale(100, 100000, 1, 3, false)).toBeLessThan(4.5);
+        // infiniteZoom disables the upper boundary entirely.
+        expect(getPinchScale(100, 500, 1, 3, true)).toBe(5);
+        // Below fit (close disarmed): raw 0.1 is 0.9 under fit; the
+        // wall's limit below is half the fit scale.
+        expect(getPinchScale(100, 10, 1, 3, false)).toBeCloseTo(
+            1 + getRubberBand(-0.9, 0.5),
+            10,
+        );
+        expect(getPinchScale(100, 1, 1, 3, false)).toBeGreaterThan(0.5);
+        // A small squeeze answers at once: the wall's slope at fit is
+        // its stiffness, not a fraction of it.
+        expect(getPinchScale(100, 99, 1, 3, false)).toBeCloseTo(
+            1 - 0.01 * 0.55,
+            3,
+        );
+        // Armed pinch-to-close squeezes freely below fit.
+        expect(getPinchScale(100, 10, 1, 3, false, true)).toBeCloseTo(0.1, 10);
+        // The wall stands only past the boundaries: in range untouched.
         expect(getPinchScale(100, 150, 1, 3, false)).toBe(1.5);
     });
 
@@ -150,9 +166,9 @@ describe('scale math', () => {
         };
         expect(shouldCloseOnPinch(base)).toBe(true);
         // Over-then-under is a zoom correction, not a dismissal.
-        expect(
-            shouldCloseOnPinch({ ...base, maxGestureScale: 1.4 }),
-        ).toBe(false);
+        expect(shouldCloseOnPinch({ ...base, maxGestureScale: 1.4 })).toBe(
+            false,
+        );
         // Released at/above fit never closes.
         expect(shouldCloseOnPinch({ ...base, scale: 1 })).toBe(false);
         // Setting off, or an un-closable gallery, disarms it.
@@ -160,6 +176,8 @@ describe('scale math', () => {
             false,
         );
         expect(shouldCloseOnPinch({ ...base, closable: false })).toBe(false);
+        // A twist past the rotate lock is a turn, never a dismissal.
+        expect(shouldCloseOnPinch({ ...base, twisted: true })).toBe(false);
     });
 });
 
@@ -201,11 +219,53 @@ describe('thumb math', () => {
         expect(getActiveThumbTranslate(5, 100, 5, 500, 1050, 'middle')).toBe(
             324,
         );
-        expect(getActiveThumbTranslate(0, 100, 5, 500, 1050, 'middle')).toBe(
+        expect(getActiveThumbTranslate(0, 100, 5, 500, 1050, 'middle')).toBe(0);
+        expect(getActiveThumbTranslate(9, 100, 5, 500, 1050, 'left')).toBe(550);
+    });
+});
+
+describe('rubberBandPanToStage', () => {
+    const bounds = { maxX: 100, maxY: 50 };
+
+    it('passes inside the bounds and meets the wall outside', () => {
+        expect(
+            rubberBandPanToStage({ x: 40, y: -20 }, bounds, 0, 800, 600),
+        ).toEqual({
+            x: 40,
+            y: -20,
+        });
+        const out = rubberBandPanToStage(
+            { x: 160, y: -90 },
+            bounds,
             0,
+            800,
+            600,
         );
-        expect(getActiveThumbTranslate(9, 100, 5, 500, 1050, 'left')).toBe(
-            550,
+        expect(out.x).toBeCloseTo(100 + getRubberBand(60, 800), 9);
+        expect(out.y).toBeCloseTo(-50 + getRubberBand(-40, 600), 9);
+        // A huge pull never leaves the stage.
+        const far = rubberBandPanToStage(
+            { x: 1e6, y: -1e6 },
+            bounds,
+            0,
+            800,
+            600,
         );
+        expect(far.x).toBeLessThan(100 + 800);
+        expect(far.y).toBeGreaterThan(-50 - 600);
+    });
+
+    it('keeps the stage-bottom floor of clampPanToStage', () => {
+        const clamped = clampPanToStage({ x: 0, y: -500 }, bounds, 30);
+        const banded = rubberBandPanToStage(
+            { x: 0, y: -500 },
+            bounds,
+            30,
+            800,
+            600,
+        );
+        // Same floor (-50 + 30 = -20): the band starts where the clamp stops.
+        expect(clamped.y).toBe(-20);
+        expect(banded.y).toBeCloseTo(-20 + getRubberBand(-480, 600), 9);
     });
 });

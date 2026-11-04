@@ -22,7 +22,10 @@ export type GalleryMode =
     | 'lg-zoom-out-big'
     | 'lg-soft-zoom'
     | 'lg-scale-up'
-    | 'lg-slide-skew';
+    | 'lg-slide-skew'
+    | 'lg-parallax'
+    | 'lg-stack'
+    | 'lg-wipe';
 
 /**
  * The 2.x decorative transition modes removed in 3.1. A gallery
@@ -85,6 +88,16 @@ export type GalleryDirection = 'ltr' | 'rtl' | 'auto';
 
 /** `direction` with `'auto'` already resolved against the document. */
 export type ResolvedGalleryDirection = 'ltr' | 'rtl';
+
+/**
+ * How much the gallery moves. `'auto'` follows the viewer's
+ * reduced-motion preference, read by the framework layer (this module is
+ * DOM-free) and passed to `resolveSettings` as `prefersReducedMotion`.
+ */
+export type MotionPreference = 'auto' | 'full' | 'reduced';
+
+/** `motion` with `'auto'` already resolved against the preference. */
+export type ResolvedMotion = 'full' | 'reduced';
 
 /** Virtualization knobs; the feature is off when the whole
  *  object is absent. */
@@ -149,9 +162,16 @@ export interface GalleryCoreStrings {
 export interface CoreSettings {
     /**
      * Type of transition between slides. Every mode follows the finger on
-     * swipe and drag. The decorative 2.x modes were removed in 3.1
-     * (`REMOVED_GALLERY_MODES`); a gallery still configured with one
-     * renders as `lg-slide` and warns once.
+     * swipe and drag. `lg-parallax` (3.3) slides the frame with the finger
+     * while the photo inside moves at half the speed, so the frame's edge
+     * passes over it like a window. `lg-stack` (3.3) slides the next
+     * slide over the current one, which recedes beneath it; going back
+     * peels the top slide away. `lg-wipe` (3.3) reveals the next slide
+     * behind a cut that sits under the finger, the current one dimming
+     * in place beneath it. The decorative 2.x modes were removed
+     * in 3.1 (`REMOVED_GALLERY_MODES`); a gallery still configured with
+     * one renders as `lg-slide` and warns once.
+     * See <a href="/demos/transitions/">Transitions</a>.
      */
     mode: GalleryMode;
 
@@ -295,6 +315,22 @@ export interface CoreSettings {
      */
     direction: GalleryDirection;
 
+    /**
+     * How much the gallery moves. 'auto' follows the viewer's
+     * reduced-motion preference and reacts when it changes; 'reduced'
+     * always uses the calm profile; 'full' ignores the preference.
+     * @description The calm profile keeps the gallery responsive instead
+     * of switching animation off: slides crossfade in 150 ms instead of
+     * travelling, the gallery opens and closes with a 200 ms fade in
+     * place, the controls fade in 120 ms, and the slide-end bump is off.
+     * Under it, the resolved settings read mode 'lg-fade', speed 150,
+     * startAnimationDuration 200, backdropDuration 200, zoomFromOrigin
+     * false and slideEndAnimation false.
+     * See <a href="/docs/accessibility/#reduced-motion">Reduced motion</a>.
+     * @version V3.2.0
+     */
+    motion: MotionPreference;
+
     /** Where slide captions render. */
     captionPosition: CaptionPosition;
 
@@ -374,13 +410,24 @@ export interface CoreSettings {
     /** Detect mobile devices; defaults to a UA sniff in the framework layer. */
     isMobile?: () => boolean;
 
-    /** Settings overrides applied when a mobile device is detected. */
+    /**
+     * Settings overrides applied when a mobile device is detected. By
+     * default the arrows, the close button, the download button and the
+     * gesture buttons are off and the thumbnails are smaller (60 × 48 px
+     * instead of 100 × 80). Plugin settings may be given here too, the
+     * thumbnail size among them. The object replaces the default, it
+     * does not merge with it.
+     */
     mobileSettings: MobileSettings;
 }
 
+/**
+ * The overrides for mobile devices: any core setting, and any plugin
+ * setting (the resolved settings carry every plugin's keys).
+ */
 export type MobileSettings = Partial<
     Omit<CoreSettings, 'mobileSettings' | 'isMobile'>
->;
+> & { [pluginSetting: string]: unknown };
 
 /** User-facing shape: everything optional, strings mergeable per-key. */
 export type UserSettings = Partial<Omit<CoreSettings, 'strings'>> & {
@@ -425,6 +472,7 @@ export const coreSettingsDefaults: CoreSettings = {
     hideControlOnEnd: false,
     mousewheel: false,
     direction: 'ltr',
+    motion: 'auto',
     captionPosition: 'bar',
     preload: 2,
     numberOfSlideItemsInDom: 10,
@@ -446,6 +494,10 @@ export const coreSettingsDefaults: CoreSettings = {
         showCloseIcon: false,
         download: false,
         showGestureButtons: false,
+        // The thumbnail plugin's size on a phone: more thumbnails in the
+        // strip, less of the stage taken.
+        thumbWidth: 60,
+        thumbHeight: '48px',
     },
     strings: {
         closeGallery: 'Close gallery',
@@ -485,6 +537,66 @@ export interface ResolveSettingsOptions {
      * left-to-right, never mutating any input.
      */
     pluginDefaults?: ReadonlyArray<Partial<CoreSettings>>;
+
+    /**
+     * Whether the viewer asks for reduced motion
+     * (`prefers-reduced-motion: reduce`), read by the framework layer.
+     * Resolves `motion: 'auto'` and, when the result is `'reduced'`,
+     * applies `REDUCED_MOTION_PROFILE`.
+     */
+    prefersReducedMotion?: boolean;
+}
+
+/**
+ * The calm profile: what the gallery does under reduced motion. Not a
+ * blackout: slides crossfade briefly instead of travelling, the open and
+ * close are short fades in place, and the only thing switched off is the
+ * slide-end bump. Spread over resolved settings by `applyMotionProfile`.
+ */
+export const REDUCED_MOTION_PROFILE: Readonly<
+    Pick<
+        CoreSettings,
+        | 'mode'
+        | 'speed'
+        | 'startAnimationDuration'
+        | 'backdropDuration'
+        | 'zoomFromOrigin'
+        | 'slideEndAnimation'
+    >
+> = {
+    mode: 'lg-fade',
+    speed: 150,
+    startAnimationDuration: 200,
+    backdropDuration: 200,
+    zoomFromOrigin: false,
+    slideEndAnimation: false,
+};
+
+/** `motion` with `'auto'` decided by the viewer's preference. */
+export function resolveMotion(
+    motion: MotionPreference,
+    prefersReducedMotion: boolean,
+): ResolvedMotion {
+    if (motion === 'auto') {
+        return prefersReducedMotion ? 'reduced' : 'full';
+    }
+    return motion;
+}
+
+/**
+ * Resolve `motion` and apply the calm profile when it comes out
+ * `'reduced'`. Returns a new object; the input is left untouched. Used by
+ * `resolveSettings` and by renderers that merge settings themselves.
+ */
+export function applyMotionProfile<T extends { motion: MotionPreference }>(
+    settings: T,
+    prefersReducedMotion: boolean,
+): T {
+    const motion = resolveMotion(settings.motion, prefersReducedMotion);
+    if (motion === 'reduced') {
+        return { ...settings, ...REDUCED_MOTION_PROFILE, motion } as T;
+    }
+    return { ...settings, motion };
 }
 
 /** Drop `undefined` values so optional framework props never shadow defaults. */
@@ -538,5 +650,5 @@ export function resolveSettings(
     }
     merged.mode = resolveGalleryMode(merged.mode);
 
-    return merged;
+    return applyMotionProfile(merged, options.prefersReducedMotion ?? false);
 }

@@ -7,6 +7,7 @@ import {
     getRotateFitScale,
     getRotateTransform,
     getRotatedVisualSize,
+    getRotatedVisualSizeFor,
     initialRotateSlice,
     isOrientationSwapped,
     rotateLeft,
@@ -92,6 +93,27 @@ describe('rotate slice', () => {
                 0.5,
             ),
         ).toBe('rotate(90deg) scale3d(-0.5, 0.5, 1)');
+    });
+
+    it('gives the footprint for a pose before the wrapper shows it', () => {
+        // The pose a twist settles on: quarter turns swap the axes with
+        // the fit folded in; any other angle is the layout box.
+        expect(getRotatedVisualSizeFor(800, 600, 90, 0.5)).toEqual({
+            width: 300,
+            height: 400,
+        });
+        expect(getRotatedVisualSizeFor(800, 600, -270)).toEqual({
+            width: 600,
+            height: 800,
+        });
+        expect(getRotatedVisualSizeFor(800, 600, 180)).toEqual({
+            width: 800,
+            height: 600,
+        });
+        expect(getRotatedVisualSizeFor(800, 600, 60)).toEqual({
+            width: 800,
+            height: 600,
+        });
     });
 
     it('reads the visual footprint back from the wrapper transform', () => {

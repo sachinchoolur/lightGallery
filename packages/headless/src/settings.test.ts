@@ -6,6 +6,9 @@ import {
     resolveGalleryMode,
     resolveSettings,
     type UserSettings,
+    REDUCED_MOTION_PROFILE,
+    applyMotionProfile,
+    resolveMotion,
 } from './settings';
 
 describe('resolveGalleryMode', () => {
@@ -91,6 +94,15 @@ describe('resolveSettings', () => {
         expect(mobile.download).toBe(false);
         expect(mobile.showGestureButtons).toBe(false);
         expect(resolveSettings(user).showGestureButtons).toBe(true);
+        // The thumbnail plugin's size, a plugin setting carried by the
+        // mobile defaults.
+        const bag = mobile as unknown as Record<string, unknown>;
+        expect(bag.thumbWidth).toBe(60);
+        expect(bag.thumbHeight).toBe('48px');
+        expect(
+            (resolveSettings(user) as unknown as Record<string, unknown>)
+                .thumbWidth,
+        ).toBeUndefined();
     });
 
     it('honors user mobileSettings on mobile', () => {
@@ -127,5 +139,67 @@ describe('resolveSettings', () => {
         );
         expect(resolved.speed).toBe(250);
         expect(resolved.preload).toBe(4);
+    });
+});
+
+describe('motion', () => {
+    it('defaults to auto and resolves to full without a preference', () => {
+        expect(coreSettingsDefaults.motion).toBe('auto');
+        const resolved = resolveSettings();
+        expect(resolved.motion).toBe('full');
+        expect(resolved.speed).toBe(coreSettingsDefaults.speed);
+        expect(resolved.mode).toBe(coreSettingsDefaults.mode);
+    });
+
+    it('auto follows the reduced-motion preference and applies the calm profile', () => {
+        const resolved = resolveSettings(
+            { mode: 'lg-slide-skew', speed: 600 },
+            { prefersReducedMotion: true },
+        );
+        expect(resolved.motion).toBe('reduced');
+        expect(resolved).toMatchObject(REDUCED_MOTION_PROFILE);
+        expect(resolved.mode).toBe('lg-fade');
+        expect(resolved.speed).toBe(150);
+        expect(resolved.startAnimationDuration).toBe(200);
+        expect(resolved.backdropDuration).toBe(200);
+        expect(resolved.zoomFromOrigin).toBe(false);
+        expect(resolved.slideEndAnimation).toBe(false);
+    });
+
+    it('is calm, not dead: no duration in the profile is zero', () => {
+        expect(REDUCED_MOTION_PROFILE.speed).toBeGreaterThan(0);
+        expect(REDUCED_MOTION_PROFILE.startAnimationDuration).toBeGreaterThan(
+            0,
+        );
+        expect(REDUCED_MOTION_PROFILE.backdropDuration).toBeGreaterThan(0);
+    });
+
+    it('full ignores the preference, reduced ignores its absence', () => {
+        const full = resolveSettings(
+            { motion: 'full', speed: 600 },
+            { prefersReducedMotion: true },
+        );
+        expect(full.motion).toBe('full');
+        expect(full.speed).toBe(600);
+        const reduced = resolveSettings(
+            { motion: 'reduced', speed: 600 },
+            { prefersReducedMotion: false },
+        );
+        expect(reduced.motion).toBe('reduced');
+        expect(reduced.speed).toBe(150);
+    });
+
+    it('resolveMotion and applyMotionProfile serve renderers that merge themselves', () => {
+        expect(resolveMotion('auto', true)).toBe('reduced');
+        expect(resolveMotion('auto', false)).toBe('full');
+        expect(resolveMotion('reduced', false)).toBe('reduced');
+        expect(resolveMotion('full', true)).toBe('full');
+        const input = { ...coreSettingsDefaults, speed: 600 };
+        const out = applyMotionProfile(input, true);
+        expect(out).not.toBe(input);
+        expect(input.speed).toBe(600);
+        expect(out.speed).toBe(150);
+        expect(out.motion).toBe('reduced');
+        expect(applyMotionProfile(input, false).motion).toBe('full');
     });
 });

@@ -304,3 +304,49 @@ export function awaitDecode(
         img.decode!().then(finish, finish);
     });
 }
+
+/**
+ * How long an open waits for the thumbnail the first slide flies with
+ * to have pixels before flying anyway, ms. A thumbnail the memory
+ * cache no longer holds (a first open on a phone) is fetched again by
+ * the flying element and has nothing to paint for its first frames,
+ * so the slide would fly empty over the backdrop: a black screen until
+ * the photo lands. The wait is invisible (the page still shows the
+ * grid); the cap keeps a missing thumbnail from holding the open.
+ */
+export const OPEN_THUMB_WAIT_MS = 300;
+
+/**
+ * Run `ready` once `img` has pixels to paint: at once when it has them
+ * already or when the browser cannot say (no `decode()`), else after
+ * its `decode()` settles or `timeoutMs`, whichever is first. Synchronous
+ * in the at-once cases, so a caller's timing is unchanged where nothing
+ * needs waiting for.
+ */
+export function whenImageHasPixels(
+    img: {
+        decode?: () => Promise<void>;
+        complete?: boolean;
+        naturalWidth?: number;
+    },
+    ready: () => void,
+    timeoutMs: number = OPEN_THUMB_WAIT_MS,
+): void {
+    if (
+        typeof img.decode !== 'function' ||
+        (img.complete && (img.naturalWidth ?? 0) > 0)
+    ) {
+        ready();
+        return;
+    }
+    let done = false;
+    const finish = () => {
+        if (!done) {
+            done = true;
+            clearTimeout(timer);
+            ready();
+        }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    img.decode().then(finish, finish);
+}

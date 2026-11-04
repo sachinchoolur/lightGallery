@@ -6,6 +6,9 @@ import {
     project,
     stepSpring,
     type SpringState,
+    sampleRelease,
+    sampleStepAt,
+    springStateAt,
 } from './spring';
 
 function run(
@@ -83,5 +86,73 @@ describe('spring stepper', () => {
         );
         expect(isSpringSettled({ position: 5, velocity: 0 }, 0)).toBe(false);
         expect(isSpringSettled({ position: 0, velocity: 0.5 }, 0)).toBe(false);
+    });
+});
+
+describe('sampleRelease', () => {
+    const cfg = { dampingRatio: 0.78, naturalFrequency: 13 };
+
+    it('is the closed form stepped at the sample times, resting on the target', () => {
+        const { duration, times, positions } = sampleRelease(0, 0.002, 1, cfg, {
+            stepMs: 8,
+        });
+        expect(times[0]).toBe(0);
+        expect(positions[0]).toBe(0);
+        expect(positions[positions.length - 1]).toBe(1);
+        expect(times[times.length - 1]).toBe(duration);
+        expect(times).toHaveLength(positions.length);
+        let state = { position: 0, velocity: 0.002 };
+        for (let i = 1; i < positions.length - 1; i++) {
+            state = stepSpring(state, 1, times[i]! - times[i - 1]!, cfg);
+            expect(positions[i]).toBeCloseTo(state.position, 10);
+        }
+    });
+
+    it('samples densely as the spring leaves and coarser along its tail', () => {
+        expect(sampleStepAt(0, 8)).toBe(8);
+        expect(sampleStepAt(159, 8)).toBe(8);
+        expect(sampleStepAt(160, 8)).toBe(16);
+        expect(sampleStepAt(320, 8)).toBe(32);
+        const { times } = sampleRelease(0, 0, 1, cfg, {
+            restDelta: 0.001,
+            restVelocity: 0.00005,
+        });
+        expect(times.slice(0, 21)).toEqual(
+            Array.from({ length: 21 }, (_, i) => i * 8),
+        );
+        expect(times[21]).toBe(176);
+        expect(times.length).toBeLessThan(45);
+    });
+
+    it('stops at the rest bands it is given, never past the cap', () => {
+        const fine = sampleRelease(0, 0, 1, cfg, {
+            restDelta: 0.001,
+            restVelocity: 0.00005,
+        });
+        const coarse = sampleRelease(0, 0, 1, cfg, {
+            restDelta: 0.05,
+            restVelocity: 0.01,
+        });
+        expect(coarse.duration).toBeLessThan(fine.duration);
+        expect(
+            sampleRelease(0, 0, 1, { naturalFrequency: 0.01 }, { maxMs: 100 })
+                .duration,
+        ).toBeLessThanOrEqual(100);
+    });
+
+    it('springStateAt is the state the stepper reaches at that time', () => {
+        const direct = springStateAt(0, 0.003, 1, cfg, 120);
+        const stepped = stepSpring(
+            { position: 0, velocity: 0.003 },
+            1,
+            120,
+            cfg,
+        );
+        expect(direct.position).toBeCloseTo(stepped.position, 10);
+        expect(direct.velocity).toBeCloseTo(stepped.velocity, 10);
+        expect(springStateAt(0.4, 0.001, 1, cfg, -5)).toEqual({
+            position: 0.4,
+            velocity: 0.001,
+        });
     });
 });

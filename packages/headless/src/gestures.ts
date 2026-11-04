@@ -50,28 +50,62 @@ export const VERTICAL_CLOSE_RATIO = 0.4;
 export const VERTICAL_CLOSE_MIN_DRAG = 40;
 
 /**
- * Rubber-band friction past the first/last slide (no loop): the drag
- * keeps moving at this fraction of the finger instead of the 2.x
- * un-resisted 1:1 travel — you feel that there is nothing further.
+ * The 3.0 edge friction: a linear fraction of the finger past an edge.
+ * Kept for one release for code that passed it as a `friction` argument;
+ * the edges now use `getRubberBand`.
+ * @deprecated
  */
 export const SLIDE_EDGE_FRICTION = 0.35;
 
 /**
- * Horizontal drag delta with rubber-banding past the gallery ends.
+ * How hard the edge wall pushes back: the slope at the first pixel of
+ * overshoot. From there the slope only falls, and `limit` is never
+ * reached. A feel constant, signed off on a device.
+ */
+export const RUBBER_BAND_STIFFNESS = 0.55;
+
+/**
+ * A wall, not a weight: the rendered overshoot for a pull of `overshoot`
+ * past an edge, `(1 − 1 / (|x|·c/limit + 1)) · limit` with the sign of
+ * the pull. On a 390 px slide, 20 px of pull moves 11 px and 600 px
+ * moves 179 px; nothing moves `limit`. Shared by the slide edges, the
+ * thumbnail strip and the zoom pan bounds.
+ */
+export function getRubberBand(
+    overshoot: number,
+    limit: number,
+    stiffness: number = RUBBER_BAND_STIFFNESS,
+): number {
+    if (overshoot === 0 || limit <= 0) {
+        return 0;
+    }
+    const x = Math.abs(overshoot);
+    return (
+        Math.sign(overshoot) * (1 - 1 / ((x * stiffness) / limit + 1)) * limit
+    );
+}
+
+/**
+ * Horizontal drag delta with the edge wall past the gallery ends.
  * `hasPrev`/`hasNext` reflect whether a slide exists in that direction
- * (loop counts); the release spring returns the frictioned distance.
+ * (loop counts); `slideWidth` is the wall's limit. The release spring
+ * returns the rendered distance. Without a width (older callers) the
+ * legacy linear friction applies.
  */
 export function getEdgeFrictionedDelta(
     deltaX: number,
     hasPrev: boolean,
     hasNext: boolean,
     direction: ResolvedGalleryDirection = 'ltr',
+    slideWidth = 0,
 ): number {
     // In RTL the finger drags toward the mirrored neighbor.
     const [towardPrev, towardNext] =
         direction === 'rtl' ? [hasNext, hasPrev] : [hasPrev, hasNext];
     if ((deltaX > 0 && !towardPrev) || (deltaX < 0 && !towardNext)) {
-        return deltaX * SLIDE_EDGE_FRICTION;
+        return slideWidth > 0
+            ? getRubberBand(deltaX, slideWidth)
+            : deltaX * SLIDE_EDGE_FRICTION;
     }
     return deltaX;
 }
@@ -143,6 +177,38 @@ export function getVerticalDragEffects(
         backdropOpacity: 1 - distance / viewportHeight,
         transform: `translate3d(0px, ${deltaY}px, 0px) scale3d(${scale}, ${scale}, 1)`,
         hideUi: distance > VERTICAL_CLOSE_THRESHOLD,
+    };
+}
+
+/** The close drag's live pose: the slide follows the finger on both axes. */
+export interface CloseDragEffects extends VerticalDragEffects {
+    x: number;
+    y: number;
+    scale: number;
+}
+
+/**
+ * Drag-to-close visuals in two dimensions: the photo is held, not on a
+ * rail, so it follows the finger on x as well as y. It shrinks and the
+ * backdrop clears with the distance from the start; the chrome hides
+ * once the vertical travel passes the close threshold, which is still
+ * what decides the release.
+ */
+export function getCloseDragEffects(
+    deltaX: number,
+    deltaY: number,
+    viewportWidth: number,
+    viewportHeight: number,
+): CloseDragEffects {
+    const distance = Math.hypot(deltaX, deltaY);
+    const scale = Math.max(1 - distance / (viewportWidth * 2), 0.1);
+    return {
+        x: deltaX,
+        y: deltaY,
+        scale,
+        backdropOpacity: Math.max(1 - distance / viewportHeight, 0),
+        transform: `translate3d(${deltaX}px, ${deltaY}px, 0px) scale3d(${scale}, ${scale}, 1)`,
+        hideUi: Math.abs(deltaY) > VERTICAL_CLOSE_THRESHOLD,
     };
 }
 
@@ -252,6 +318,50 @@ export function resolveSwipeTarget(
     return touchLoop ? slidesCount - 1 : null;
 }
 
+/**
+ * Where a held flight goes when the finger lets go: onto one slide of
+ * its pair (`land` on the far slide, `back` to the one it left) or past
+ * the pair (`beyond` the far slide, `behind` the one it left).
+ */
+export type CaughtReleaseVerdict = 'back' | 'land' | 'beyond' | 'behind';
+
+export interface CaughtReleaseInput {
+    /** Where the flight was heading when caught: the far slide, or back to the one it left. */
+    heading: 'to' | 'from';
+    /** The travel at the release plus the momentum's projection, slide units from the slide the flight left, in its direction. */
+    projectedTravel: number;
+    /** The finger's own release verdict, from its delta and velocity since the catch. */
+    swipe: SwipeReleaseVerdict;
+    /** The flight's direction (the slide it left to the far slide). */
+    direction: 'next' | 'prev';
+}
+
+/**
+ * The release of a held flight (a flight or a release spring the finger
+ * caught). Without a swipe of the finger's own, momentum decides between
+ * the pair as a swipe does: a projected travel past the midpoint lands
+ * on the far slide, short of it goes back. A swipe counts one slide from
+ * the slide the flight was heading for, whatever the position at the
+ * catch, so quick swipes in a row each move one slide: a swipe the way
+ * the flight was going goes past that slide (`beyond` the far slide, or
+ * `behind` the one it left when the flight was sent back or snapping
+ * back), a swipe against it goes to the other slide of the pair.
+ */
+export function getCaughtReleaseVerdict({
+    heading,
+    projectedTravel,
+    swipe,
+    direction,
+}: CaughtReleaseInput): CaughtReleaseVerdict {
+    if (swipe !== 'stay') {
+        if (swipe === direction) {
+            return heading === 'to' ? 'beyond' : 'land';
+        }
+        return heading === 'from' ? 'behind' : 'back';
+    }
+    return projectedTravel > 0.5 ? 'land' : 'back';
+}
+
 /** One live pointer, for multi-pointer consumers (zoom plugin). */
 export interface PointerRecord {
     id: number;
@@ -281,4 +391,82 @@ export function removePointer(
     id: number,
 ): PointerRecord[] {
     return pointers.filter((p) => p.id !== id);
+}
+
+/**
+ * A touch of a double tap: where and when it landed, whether it has
+ * travelled past `TAP_SLOP` (a pan, not a tap), and whether it has
+ * lifted. The runtime keeps one record for the touch before and one
+ * for the touch that may complete the double tap.
+ */
+export interface TapRecord {
+    x: number;
+    y: number;
+    /** When it landed, ms (the clock the next touch is read on). */
+    t: number;
+    /** It travelled past `TAP_SLOP`: a pan or a swipe, not a tap. */
+    moved: boolean;
+    /** It has lifted: a press still down is not a tap. */
+    lifted: boolean;
+}
+
+/**
+ * How long after a tap lands the next touch still makes a double tap,
+ * and how long that touch may stay down and still be a tap, ms.
+ */
+export const DOUBLE_TAP_MS = 300;
+
+/** How far from a tap the next touch may land and still double it, px. */
+export const DOUBLE_TAP_RADIUS = 30;
+
+/**
+ * How far a touch may travel and still be a tap, px: the zoom plugin's
+ * pan slop, so a touch that has not started a pan is still a tap.
+ */
+export const TAP_SLOP = 15;
+
+/** Whether a touch that landed at `tap` has travelled to `toX`, `toY` past the tap slop. */
+export function tapHasMoved(
+    tap: { x: number; y: number },
+    toX: number,
+    toY: number,
+): boolean {
+    const dx = toX - tap.x;
+    const dy = toY - tap.y;
+    return dx * dx + dy * dy > TAP_SLOP * TAP_SLOP;
+}
+
+/**
+ * Whether a touch landing at `next` may be the second tap of a double
+ * tap: the touch before was a tap (it lifted without travelling), it
+ * landed within `DOUBLE_TAP_MS`, and the new touch lands within
+ * `DOUBLE_TAP_RADIUS` of it. The double tap completes when this touch
+ * lifts ({@link completesDoubleTap}): a touch that pans instead is a
+ * pan. So a quick second pan, a tap that stops a glide and the pan
+ * after it, or two flicks in a row never toggle the zoom.
+ */
+export function isDoubleTap(
+    first: TapRecord | null | undefined,
+    next: { x: number; y: number; t: number },
+): boolean {
+    if (!first || first.moved || !first.lifted) {
+        return false;
+    }
+    if (next.t - first.t > DOUBLE_TAP_MS) {
+        return false;
+    }
+    const dx = next.x - first.x;
+    const dy = next.y - first.y;
+    return dx * dx + dy * dy <= DOUBLE_TAP_RADIUS * DOUBLE_TAP_RADIUS;
+}
+
+/**
+ * Whether the second touch of a double tap, lifting at `t`, completes
+ * it: it never travelled past the slop and it did not stay down past
+ * `DOUBLE_TAP_MS` (a press). The toggle fires at the lift, as the
+ * platform's own double tap does, so a second touch that pans is a pan
+ * from its first move.
+ */
+export function completesDoubleTap(second: TapRecord, t: number): boolean {
+    return !second.moved && t - second.t <= DOUBLE_TAP_MS;
 }

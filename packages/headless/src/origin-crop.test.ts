@@ -62,12 +62,10 @@ describe('parseCssPosition', () => {
 
     it('reads calc offsets from edge-relative positions', () => {
         // `right 10px bottom 20px` computes to calc() pairs.
-        expect(parseCssPosition('calc(100% - 10px) calc(100% + 5px)')).toEqual(
-            {
-                x: { percent: 100, px: -10 },
-                y: { percent: 100, px: 5 },
-            },
-        );
+        expect(parseCssPosition('calc(100% - 10px) calc(100% + 5px)')).toEqual({
+            x: { percent: 100, px: -10 },
+            y: { percent: 100, px: 5 },
+        });
     });
 
     it('reads only the first background layer', () => {
@@ -298,7 +296,9 @@ describe('getOriginWindow', () => {
 
 describe('getOriginCropFlight', () => {
     const NUMBER = '(-?[\\d.]+(?:e-?\\d+)?)';
-    const TRANSLATE = new RegExp(`translate3d\\(${NUMBER}px, ${NUMBER}px, 0\\)`);
+    const TRANSLATE = new RegExp(
+        `translate3d\\(${NUMBER}px, ${NUMBER}px, 0\\)`,
+    );
     const SCALE = new RegExp(`scale3d\\(${NUMBER}, ${NUMBER}, 1\\)`);
     const parse = (transform: string) => {
         const translate = TRANSLATE.exec(transform)!;
@@ -323,6 +323,10 @@ describe('getOriginCropFlight', () => {
         const outer = parse(flight.outer);
         const inner = parse(flight.inner);
         const slide = parse(flight.transform);
+        // The numbers a spring flight animates are the strings' own.
+        expect(flight.pose).toEqual(slide);
+        expect(flight.outerShift).toEqual({ x: outer.x, y: outer.y });
+        expect(flight.innerShift).toEqual({ x: inner.x, y: inner.y });
 
         const stage = {
             left: containerRect.left,
@@ -450,8 +454,18 @@ describe('getOriginCropFlight', () => {
             imageSize: { width: 1000, height: 800 },
             window,
         });
-        expect(parse(flight.outer)).toEqual({ x: 0, y: 0, scaleX: 1, scaleY: 1 });
-        expect(parse(flight.inner)).toEqual({ x: 0, y: 0, scaleX: 1, scaleY: 1 });
+        expect(parse(flight.outer)).toEqual({
+            x: 0,
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+        });
+        expect(parse(flight.inner)).toEqual({
+            x: 0,
+            y: 0,
+            scaleX: 1,
+            scaleY: 1,
+        });
         expect(parse(flight.transform)).toEqual({
             x: 0,
             y: 0,

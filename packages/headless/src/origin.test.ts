@@ -6,6 +6,7 @@ import {
     getOriginTransform,
     isUsableOriginRect,
     parseImageSize,
+    getOriginPose,
 } from './origin';
 import { getSlideType } from './items';
 
@@ -35,9 +36,10 @@ describe('parseImageSize', () => {
 
 describe('fitImageSize', () => {
     it('fits into the container preserving aspect ratio', () => {
-        expect(fitImageSize({ width: 2000, height: 1000 }, 1000, 800)).toEqual(
-            { width: 1000, height: 500 },
-        );
+        expect(fitImageSize({ width: 2000, height: 1000 }, 1000, 800)).toEqual({
+            width: 1000,
+            height: 500,
+        });
     });
 
     it('never scales up beyond the natural size', () => {
@@ -124,5 +126,23 @@ describe('getSlideType', () => {
         expect(getSlideType({ src: 'a.html', iframe: true })).toBe('iframe');
         expect(getSlideType({ video: { source: [] } })).toBe('video');
         expect(getSlideType({ src: 'v.mp4', poster: 'p.jpg' })).toBe('video');
+    });
+});
+
+describe('getOriginPose', () => {
+    it('is the numeric twin of getOriginTransform', () => {
+        const input = {
+            triggerRect: { left: 100, top: 50, width: 200, height: 150 },
+            containerRect: { left: 0, top: 0, width: 1000, height: 800 },
+            top: 40,
+            bottom: 60,
+            imageSize: { width: 800, height: 600 },
+        };
+        const pose = getOriginPose(input);
+        expect(getOriginTransform(input)).toBe(
+            `translate3d(${pose.x}px, ${pose.y}px, 0) scale3d(${pose.scaleX}, ${pose.scaleY}, 1)`,
+        );
+        expect(pose.scaleX).toBeCloseTo(0.25, 9);
+        expect(pose.scaleY).toBeCloseTo(0.25, 9);
     });
 });

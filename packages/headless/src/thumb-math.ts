@@ -3,29 +3,38 @@
  * functions for the thumbnail plugin.
  */
 
-import { SLIDE_EDGE_FRICTION } from './gestures';
+import { getRubberBand } from './gestures';
 import type { ResolvedGalleryDirection } from './settings';
 
 export type ThumbPagerPosition = 'left' | 'middle' | 'right';
 
 /**
  * Rubber-band a raw strip translate (strip physics): inside the
- * bounds it passes through; beyond an edge the overshoot compresses by
- * the shared edge friction so the strip resists like the slide gestures.
- * The release spring pulls the compressed overshoot back to the bound.
+ * bounds it passes through; beyond an edge the overshoot meets the
+ * shared edge wall with the visible strip width as its limit, so the
+ * strip resists like the slide edges. The release spring pulls the
+ * overshoot back to the bound. A `friction` fraction, when given,
+ * selects the legacy linear band instead.
  */
 export function getElasticThumbTranslate(
     raw: number,
     totalWidth: number,
     stripWidth: number,
-    friction = SLIDE_EDGE_FRICTION,
+    friction?: number,
 ): number {
     const max = Math.max(0, totalWidth - stripWidth);
+    // An unmeasured strip (width 0, as before layout) counts as fully
+    // visible: the whole strip is the wall's limit.
+    const limit = stripWidth > 0 ? stripWidth : totalWidth;
+    const band = (overshoot: number) =>
+        friction !== undefined
+            ? overshoot * friction
+            : getRubberBand(overshoot, limit);
     if (raw < 0) {
-        return raw * friction;
+        return band(raw);
     }
     if (raw > max) {
-        return max + (raw - max) * friction;
+        return max + band(raw - max);
     }
     return raw;
 }
