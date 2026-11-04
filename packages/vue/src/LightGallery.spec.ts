@@ -18,7 +18,11 @@ const BACKDROP = 300;
 const SPEED = 400;
 // A close runs its exit motion for startAnimationDuration (400) and hides
 // once that or the backdrop is done.
-const CLOSE_EXIT = Math.max(400, BACKDROP) + 100;
+// The chrome leaves first (142 ms on the snap spring), then the flight.
+const CHROME_EXIT = 142;
+const CLOSE_EXIT = CHROME_EXIT + Math.max(400, BACKDROP) + 100;
+// A press flies the slides on a spring; this is past its rest.
+const FLIGHT_SETTLE = 700;
 
 function query(selector: string): HTMLElement | null {
     return document.querySelector(selector);
@@ -155,20 +159,31 @@ describe('LightGallery (core gallery)', () => {
         // Preload window mounts the neighbors once the current loads.
         expect(queryAll('img.lg-image').length).toBe(3);
 
-        // Navigate: galleryOn -> animated transition, gated while running.
+        // Navigate: galleryOn -> a press flies the slides on the position
+        // engine. The index commits at the flight's midpoint, a few frames
+        // in, under the inline transforms; the classes land at rest.
         wrapper.findComponent(LightGallery).vm.nextSlide();
+        // The incoming slide is positioned on the DOM flush; the first
+        // frame follows it (fake timers run frames before microtasks).
         await nextTick();
-        expect(query('.lg-outer')!.classList.contains('lg-no-trans')).toBe(
+        await advance(150);
+        expect(query('.lg-outer')!.classList.contains('lg-dragging')).toBe(
             true,
         );
-        await advance(50);
-        expect(query('.lg-outer')!.classList.contains('lg-no-trans')).toBe(
-            false,
+        const flown = query('.lg-item.lg-current') as HTMLElement;
+        expect(flown.querySelector('img.lg-image')!.getAttribute('src')).toBe(
+            'c.jpg',
         );
+        expect(flown.style.transform).not.toBe('');
+        // Navigation is gated while the flight runs.
         wrapper.findComponent(LightGallery).vm.nextSlide();
         await nextTick();
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('3');
-        await advance(SPEED + 100);
+        await advance(FLIGHT_SETTLE);
+        expect(query('.lg-outer')!.classList.contains('lg-dragging')).toBe(
+            false,
+        );
+        expect(flown.style.transform).toBe('');
         expect(query('.lg-sub-html .test-caption')!.textContent).toBe('c (2)');
 
         // Close via the toolbar button; teleport stays through the closing
@@ -176,8 +191,11 @@ describe('LightGallery (core gallery)', () => {
         (query('.lg-close') as HTMLButtonElement).click();
         await nextTick();
         expect(query('.lg-container')).not.toBeNull();
+        // The chrome leaves first; the flight starts once it has gone.
         // zoomFromOrigin is off here, so the zoom close shrinks to the
         // centre instead of flying.
+        expect(query('.lg-outer')!.classList.contains('lg-closing')).toBe(true);
+        await advance(CHROME_EXIT + 8);
         expect(
             query('.lg-outer')!.classList.contains('lg-close-to-center'),
         ).toBe(true);
@@ -201,6 +219,47 @@ describe('LightGallery (core gallery)', () => {
             'afterClose',
         ]);
         wrapper.unmount();
+    });
+
+    it('publishes the chrome clock, flips the chrome together, and lets it leave before the close flight', async () => {
+        mountUncontrolled();
+        queryAll('.trigger')[1]!.click();
+        await settle();
+
+        const outer = query('.lg-outer')!;
+        const container = query('.lg-container')!;
+        // The stylesheet's clock: the snap spring, the entrance after the
+        // photo, the shared exit.
+        expect(outer.style.getPropertyValue('--lg-chrome-duration')).toBe(
+            '237ms',
+        );
+        expect(outer.style.getPropertyValue('--lg-chrome-out')).toBe('142ms');
+        expect(outer.style.getPropertyValue('--lg-chrome-in')).toMatch(/\d+ms/);
+        expect(outer.style.getPropertyValue('--lg-chrome-easing')).not.toBe('');
+        // One clock: the toolbar, arrows, strip and caption flip together.
+        expect(outer.classList.contains('lg-components-open')).toBe(false);
+        await advance(10);
+        expect(container.classList.contains('lg-show-in')).toBe(true);
+        expect(outer.classList.contains('lg-components-open')).toBe(true);
+        await advance(BACKDROP + 100);
+        expect(outer.classList.contains('lg-visible')).toBe(true);
+
+        (query('.lg-close') as HTMLButtonElement).click();
+        await settle();
+        // At once: the chrome's exit; the photo and backdrop still in place.
+        expect(outer.classList.contains('lg-closing')).toBe(true);
+        expect(outer.classList.contains('lg-components-open')).toBe(false);
+        expect(container.classList.contains('lg-show-in')).toBe(false);
+        expect(outer.classList.contains('lg-visible')).toBe(true);
+        expect(query('.lg-backdrop')!.classList.contains('in')).toBe(true);
+        expect(outer.classList.contains('lg-close-to-center')).toBe(false);
+        await advance(CHROME_EXIT);
+        // Then the flight: the photo shrinks, the backdrop fades.
+        expect(outer.classList.contains('lg-close-to-center')).toBe(true);
+        expect(outer.classList.contains('lg-visible')).toBe(false);
+        expect(query('.lg-backdrop')!.classList.contains('in')).toBe(false);
+        await advance(CLOSE_EXIT);
+        expect(query('.lg-container.lg-show')).toBeNull();
     });
 
     it('decode-gates the slide completion (no partial paint)', async () => {
@@ -343,16 +402,26 @@ describe('LightGallery (core gallery)', () => {
         const wrapper = mount(Host, { attachTo: document.body });
         wrapper.findComponent(LightGallery).vm.openGallery(2);
         await settle();
+        // Past the open's first clock tick (the chrome flip re-renders the
+        // outer, which would drop a class the gesture layer added).
+        await advance(50);
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('3');
 
         wrapper.findComponent(LightGallery).vm.nextSlide();
         await nextTick();
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('3');
-        expect(query('.lg-outer')!.classList.contains('lg-right-end')).toBe(
+        // The bump is a spring impulse on the current slide: it moves
+        // toward the next side (leftward) and nothing wraps.
+        await advance(32);
+        const current = query('.lg-item.lg-current')!;
+        expect(query('.lg-outer')!.classList.contains('lg-dragging')).toBe(
             true,
         );
-        await advance(400);
-        expect(query('.lg-outer')!.classList.contains('lg-right-end')).toBe(
+        expect(current.style.transform).toMatch(/translate3d\(-\d/);
+        // At rest the inline transform is gone and transitions are back.
+        await advance(1500);
+        expect(current.style.transform).toBe('');
+        expect(query('.lg-outer')!.classList.contains('lg-dragging')).toBe(
             false,
         );
         wrapper.unmount();
@@ -622,14 +691,10 @@ describe('zoom-from-origin dummy image', () => {
         rectSpy.mockRestore();
     });
 
-    it('holds the real image until the flight transition actually ends', async () => {
-        // The landing is gated on the slide's own transitionend: a fixed
-        // offset lands mid-flight whenever the transition starts late
-        // (busy main thread) and the image is fast (cached).
-        const transitionEvent = (type: string, propertyName: string) =>
-            Object.assign(new Event(type, { bubbles: true }), {
-                propertyName,
-            });
+    it('lands the real image once the open springs rest', async () => {
+        // The open flies on springs; the first slide's real image mounts
+        // when they rest, not on a fixed offset (a cached image landing
+        // mid-flight would swap in over the still-scaling thumb).
         const rectSpy = vi
             .spyOn(Element.prototype, 'getBoundingClientRect')
             .mockReturnValue({
@@ -670,15 +735,15 @@ describe('zoom-from-origin dummy image', () => {
         await advance(20);
         const item = query('.lg-item.lg-current')!;
         expect(query('img.lg-dummy-img')).not.toBeNull();
+        expect(item.classList.contains('lg-start-end-progress')).toBe(true);
 
-        // Late start, then well past the fixed offset: still flying.
-        await advance(280);
-        item.dispatchEvent(transitionEvent('transitionstart', 'transform'));
-        await advance(400);
+        // Mid-flight: still flying, the real image held back.
+        await advance(300);
         expect(query('.lg-item.lg-current img.lg-image')).toBeNull();
         expect(item.classList.contains('lg-start-end-progress')).toBe(true);
 
-        item.dispatchEvent(transitionEvent('transitionend', 'transform'));
+        // At rest the slide lands and the real image mounts.
+        await advance(1500);
         await settle();
         expect(query('.lg-item.lg-current img.lg-image')).not.toBeNull();
         expect(item.classList.contains('lg-start-end-progress')).toBe(false);
@@ -958,6 +1023,8 @@ describe('closing without a thumbnail to return to', () => {
         queryAll('.trigger')[0]!.hidden = true;
         vm.closeGallery();
         await settle();
+        // The chrome leaves first; the flight starts once it has gone.
+        await advance(150);
         expectCenterClose();
 
         await advance(600);
@@ -981,6 +1048,7 @@ describe('closing without a thumbnail to return to', () => {
 
         vm.closeGallery();
         await settle();
+        await advance(150);
         expectCenterClose();
     });
 
@@ -993,7 +1061,12 @@ describe('closing without a thumbnail to return to', () => {
         vm.closeGallery();
         await settle();
         const outer = query('.lg-outer')!;
+        // The chrome leaves at once; the flight starts once it has gone.
         expect(outer.classList.contains('lg-closing')).toBe(true);
+        expect(currentItem().classList.contains('lg-start-end-progress')).toBe(
+            false,
+        );
+        await advance(150);
         expect(outer.classList.contains('lg-close-to-center')).toBe(false);
         expect(currentItem().classList.contains('lg-start-end-progress')).toBe(
             true,

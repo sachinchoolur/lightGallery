@@ -139,7 +139,8 @@ describe('accessibility', () => {
                 new KeyboardEvent('keydown', { key: 'Escape' }),
             );
             await settle();
-            await advance(550);
+            // The chrome leaves (142 ms), then the close runs.
+            await advance(700);
             expect(query('.lg-container.lg-show')).toBeNull();
             expect(document.activeElement).toBe(trigger);
             wrapper.unmount();
@@ -213,7 +214,7 @@ describe('accessibility', () => {
             wrapper.unmount();
         });
 
-        it('collapses every animation under prefers-reduced-motion', async () => {
+        it('switches to the calm profile under prefers-reduced-motion', async () => {
             const originalMatchMedia = window.matchMedia;
             window.matchMedia = ((mediaQuery: string) => ({
                 matches: mediaQuery.includes('prefers-reduced-motion'),
@@ -242,9 +243,13 @@ describe('accessibility', () => {
                 };
                 vm.openGallery(0);
                 await settle();
-                // backdropDuration collapsed to 0: visible at +10ms.
-                await advance(10);
                 const outer = query('.lg-outer')!;
+                expect(outer.classList.contains('lg-motion-reduced')).toBe(
+                    true,
+                );
+                expect(outer.classList.contains('lg-fade')).toBe(true);
+                // backdropDuration is the profile's 200 ms.
+                await advance(210);
                 expect(outer.classList.contains('lg-visible')).toBe(true);
                 // slide-end bounce disabled.
                 vm.goToSlide(2);

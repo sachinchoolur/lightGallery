@@ -9,6 +9,12 @@ import type { ImageSize } from '@lightgallery/headless';
 
 import type { LgGalleryItem } from './types';
 
+/** A loading slide's placeholder: the thumbnail and the photo's box. */
+export interface SlidePlaceholder {
+    src: string;
+    box: ImageSize;
+}
+
 const props = defineProps<{
     item: LgGalleryItem;
     index: number;
@@ -20,6 +26,11 @@ const props = defineProps<{
     dummyOffset?: { x: number; y: number } | null;
     /** Hold back the real `<img>` while the origin flight runs (2.x). */
     deferSrc?: boolean;
+    /**
+     * Sharpen on load: the thumbnail, blurred and cover-cropped into the
+     * photo's box, under the photo while it loads.
+     */
+    placeholder?: SlidePlaceholder | null;
 }>();
 
 const emit = defineEmits<{
@@ -47,10 +58,37 @@ const dummyStyle = computed(() =>
               transform: 'translate(-50%, -50%)',
           },
 );
+// Sized like the dummy image: the photo's fitted box, centred by its own
+// half size.
+const placeholderStyle = computed(() => {
+    const box = props.placeholder?.box;
+    return box
+        ? {
+              width: `${box.width}px`,
+              height: `${box.height}px`,
+              marginLeft: `-${box.width / 2}px`,
+              marginTop: `-${box.height / 2}px`,
+          }
+        : undefined;
+});
 </script>
 
 <template>
     <picture class="lg-img-wrap">
+        <span
+            v-if="props.placeholder"
+            class="lg-placeholder-box"
+            aria-hidden="true"
+            :data-index="props.index"
+            :style="placeholderStyle"
+        >
+            <img
+                class="lg-placeholder"
+                :src="props.placeholder.src"
+                alt=""
+                draggable="false"
+            />
+        </span>
         <template v-if="!props.deferSrc">
             <source
                 v-for="(source, sourceIndex) of props.item.sources ?? []"

@@ -11,8 +11,10 @@ import {
     type VNodeChild,
 } from 'vue';
 import {
+    MOTION_SPRINGS,
     getFacadePoster,
     getSlideType,
+    getSpringSettleTime,
     getVideoInfo,
     getVimeoEmbedUrl,
     getWistiaEmbedUrl,
@@ -245,6 +247,30 @@ export const VideoSlide = defineComponent({
         );
         const activated = ref(false);
         const showPlayer = computed(() => activated.value || !hasPoster.value);
+        // The facade waits for the player (iframe `load`, html5
+        // `loadedmetadata`, or an error) before the poster goes, so
+        // nothing dark shows between the two; the poster then stays
+        // through the crossfade and unmounts once it is over.
+        const ready = ref(false);
+        const posterGone = ref(false);
+        const loaded = computed(
+            () => activated.value && (!hasPoster.value || ready.value),
+        );
+        let posterGoneTimer: ReturnType<typeof setTimeout> | null = null;
+        watch(loaded, (isLoaded) => {
+            if (!isLoaded || posterGone.value || posterGoneTimer) {
+                return;
+            }
+            posterGoneTimer = setTimeout(() => {
+                posterGoneTimer = null;
+                posterGone.value = true;
+            }, getSpringSettleTime(MOTION_SPRINGS.snap) + 50);
+        });
+        onBeforeUnmount(() => {
+            if (posterGoneTimer) {
+                clearTimeout(posterGoneTimer);
+            }
+        });
         const mediaEl = ref<HTMLVideoElement | HTMLIFrameElement | null>(null);
         let pendingPlay = false;
         const playTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -383,6 +409,7 @@ export const VideoSlide = defineComponent({
         });
 
         function onMediaReady(): void {
+            ready.value = true;
             if (pendingPlay) {
                 pendingPlay = false;
                 control('play');
@@ -407,6 +434,7 @@ export const VideoSlide = defineComponent({
                 frameborder: 0,
                 title,
                 onLoad: onMediaReady,
+                onError: onMediaReady,
             };
 
             let player: VNodeChild = null;
@@ -446,6 +474,7 @@ export const VideoSlide = defineComponent({
                             ref: mediaEl,
                             class: 'lg-video-object lg-html5',
                             onLoadedmetadata: onMediaReady,
+                            onError: onMediaReady,
                             onEnded: () => {
                                 if (settings.value.gotoNextSlideOnVideoEnd) {
                                     ctx.actions.nextSlide();
@@ -479,7 +508,14 @@ export const VideoSlide = defineComponent({
                     class: [
                         'lg-video-cont',
                         providerClass(videoInfo),
-                        { 'lg-video-loaded': showPlayer.value },
+                        {
+                            'lg-has-video': activated.value && hasPoster.value,
+                            'lg-video-loaded': loaded.value,
+                            'lg-video-loading':
+                                activated.value &&
+                                hasPoster.value &&
+                                !ready.value,
+                        },
                     ],
                     style: {
                         width: '100%',
@@ -490,7 +526,7 @@ export const VideoSlide = defineComponent({
                 },
                 [
                     player,
-                    !activated.value && hasPoster.value && !holdPoster.value
+                    !posterGone.value && hasPoster.value && !holdPoster.value
                         ? h(
                               'button',
                               {

@@ -30,6 +30,10 @@ const rect = (left: number, top: number, width: number, height: number) =>
         y: top,
         toJSON: () => ({}),
     } as DOMRect);
+const translateX = (value: string) => {
+    const match = /translate3d\(([-\d.e]+)px/.exec(value);
+    return match ? parseFloat(match[1]!) : NaN;
+};
 const scales = (value: string) => {
     const match = /scale3d\(([^,]+), ([^,]+), 1\)/.exec(value);
     return match ? [parseFloat(match[1]!), parseFloat(match[2]!)] : [];
@@ -54,7 +58,6 @@ const currentItem = () =>
 // corner meets the tile's.
 const OUTER_START = 'translate3d(-800px, -500px, 0)';
 const INNER_START = 'translate3d(900px, 700px, 0)';
-const REST = 'translate3d(0, 0, 0)';
 
 let spies: Array<{ mockRestore(): void }>;
 // Own client-size accessors (a spy on Element.prototype can be shadowed
@@ -186,20 +189,24 @@ describe('originCrop plugin', () => {
         expect(outer!.style.overflow).toBe('hidden');
         expect(outer!.style.transitionProperty).toBe('none');
 
-        // Armed: transitions in place, still on the tile.
-        await advance(20);
-        expect(outer!.style.transform).toBe(OUTER_START);
-        expect(outer!.style.transitionProperty).toBe('transform');
-        expect(outer!.style.transitionDuration).toBe('400ms');
+        // The springs fly the slide and the boxes together: mid-flight
+        // both sit between the crop and rest, with no transition of their
+        // own (the gesture composable writes every frame).
+        await advance(150);
+        const [midScale] = scales(item.style.transform);
+        expect(midScale).toBeGreaterThan(0.15);
+        expect(midScale).toBeLessThan(1);
+        const outerMid = translateX(outer!.style.transform);
+        expect(outerMid).toBeGreaterThan(-800);
+        expect(outerMid).toBeLessThan(0);
+        const innerMid = translateX(inner!.style.transform);
+        expect(innerMid).toBeGreaterThan(0);
+        expect(innerMid).toBeLessThan(900);
+        expect(outer!.style.overflow).toBe('hidden');
+        expect(outer!.style.transitionProperty).toBe('none');
 
-        // Running: the boxes open with the slide.
-        await advance(100);
-        expect(item.style.transform).toBe(REST);
-        expect(outer!.style.transform).toBe(REST);
-        expect(inner!.style.transform).toBe(REST);
-
-        // Landed: the boxes are inert again.
-        await advance(500);
+        // Landed: the slide is itself again and the boxes are inert.
+        await advance(1500);
         expect(item.style.transform).toBe('');
         expect(outer!.style.transform).toBe('');
         expect(outer!.style.overflow).toBe('');
@@ -272,9 +279,7 @@ describe('originCrop plugin', () => {
     it('closes onto the crop window with the stage boxes', async () => {
         const wrapper = mountTriggers();
         await open(0);
-        await advance(20);
-        await advance(100);
-        await advance(500);
+        await advance(1500);
         const item = currentItem();
         expect(boxes()[0]!.style.transform).toBe('');
 
@@ -284,19 +289,33 @@ describe('originCrop plugin', () => {
             }
         ).closeGallery();
         await settle();
+        // The chrome leaves first; the flight starts once it has gone,
+        // from rest, the boxes cropping with no transition of their own.
+        await advance(150);
         expect(item.classList.contains('lg-start-end-progress')).toBe(true);
-        const [scaleX, scaleY] = scales(item.style.transform);
-        expect(scaleX).toBeCloseTo(0.15, 5);
-        expect(scaleY).toBeCloseTo(0.15, 5);
+        expect(scales(item.style.transform)[0]).toBeGreaterThan(0.98);
         const [outer, inner] = boxes();
-        expect(outer!.style.transform).toBe(OUTER_START);
-        expect(inner!.style.transform).toBe(INNER_START);
         expect(outer!.style.overflow).toBe('hidden');
-        expect(outer!.style.transitionProperty).toBe('transform');
-        expect(outer!.style.transitionDuration).toBe('400ms');
+        expect(outer!.style.transitionProperty).toBe('none');
+        expect(Math.abs(translateX(outer!.style.transform))).toBeLessThan(10);
+
+        // Mid-flight the boxes close in with the slide.
+        await advance(120);
+        expect(scales(item.style.transform)[0]).toBeLessThan(1);
+        const outerMid = translateX(outer!.style.transform);
+        expect(outerMid).toBeLessThan(0);
+        expect(outerMid).toBeGreaterThan(-800);
+
+        // Landing: the window's pose and the crop, within the rest band.
+        await advance(330);
+        const [scaleX, scaleY] = scales(item.style.transform);
+        expect(scaleX).toBeCloseTo(0.15, 1);
+        expect(scaleY).toBeCloseTo(0.15, 1);
+        expect(translateX(outer!.style.transform)).toBeCloseTo(-800, -1);
+        expect(translateX(inner!.style.transform)).toBeCloseTo(900, -1);
 
         // Gone: inert again for the next open.
-        await advance(600);
+        await advance(1500);
         expect(boxes()[0]!.style.transform).toBe('');
         expect(boxes()[0]!.style.overflow).toBe('');
     });

@@ -2,6 +2,7 @@
 export { default as LightGallery } from './LightGallery.vue';
 export { default as LgItem } from './LgItem.vue';
 export { setLicenseKey } from '@lightgallery/headless';
+export { getSpringTransition, supportsLinearEasing } from './springEasing';
 export { default as LgSlide } from './LgSlide.vue';
 export type { OriginAnimation } from './LgSlide.vue';
 export { default as LgImageSlide } from './LgImageSlide.vue';

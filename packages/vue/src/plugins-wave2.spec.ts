@@ -132,6 +132,132 @@ afterEach(() => {
 });
 
 describe('wave-2 plugins', () => {
+    it('autoplay Ken Burns: drifts the photo about its focal point through the dwell, eases it back on a drag', async () => {
+        const KenBurnsHost = defineComponent({
+            components: { LightGallery },
+            setup: () => ({
+                items: ITEMS.map((item, index) =>
+                    index === 0
+                        ? { ...item, focalPoint: { x: 0.25, y: 0.75 } }
+                        : item,
+                ),
+                plugins: [Autoplay],
+            }),
+            template: `
+                <LightGallery
+                    :slides="items"
+                    :zoom-from-origin="false"
+                    :plugins="plugins"
+                    :speed="0"
+                    :enable-drag="true"
+                    :autoplay="{ kenBurns: true, slideShowInterval: 5000 }"
+                />
+            `,
+        });
+        const wrapper = mount(KenBurnsHost, { attachTo: document.body });
+        await openAndLoad(wrapper);
+        (query('.lg-autoplay-button') as HTMLButtonElement).click();
+        await settle();
+        const slide = query('.lg-item.lg-current')!;
+        const photo = slide.querySelector<HTMLElement>('img.lg-object')!;
+        const scaleOf = (el: HTMLElement): number =>
+            Number(/scale\(([\d.]+)\)/.exec(el.style.transform)?.[1] ?? 1);
+        await advance(20);
+        expect(photo.style.transformOrigin).toBe('25% 75%');
+        expect(photo.style.willChange).toBe('transform');
+        // Halfway through the five-second dwell (long enough that the
+        // resumed show is still on this slide when the exit lands) the
+        // ease-in-out sine is at half the travel; the frame loop lands
+        // within a frame of it.
+        await advance(2500);
+        expect(scaleOf(photo)).toBeGreaterThan(1.025);
+        expect(scaleOf(photo)).toBeLessThan(1.035);
+
+        // A drag interrupts: the show stops and the photo eases back on
+        // the drift spring from where it was, not a snap.
+        const before = scaleOf(photo);
+        Object.defineProperty(slide, 'offsetWidth', {
+            value: 400,
+            configurable: true,
+        });
+        const pointer = (type: string, x: number): MouseEvent => {
+            const event = new MouseEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                clientX: x,
+                clientY: 100,
+            });
+            Object.defineProperty(event, 'pointerId', { value: 1 });
+            // A mouse drag: the show pauses on dragStart, which the
+            // gesture code raises for a mouse (2.x behaviour).
+            Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+            Object.defineProperty(event, 'isPrimary', { value: true });
+            return event;
+        };
+        slide.dispatchEvent(pointer('pointerdown', 200));
+        // Past the axis lock, short of the commit: the release snaps
+        // back instead of navigating.
+        window.dispatchEvent(pointer('pointermove', 185));
+        await settle();
+        expect(query('.lg-outer')!.classList.contains('lg-show-autoplay')).toBe(
+            false,
+        );
+        expect(scaleOf(photo)).toBeCloseTo(before, 3);
+        await advance(300);
+        const mid = scaleOf(photo);
+        expect(mid).toBeLessThan(before);
+        expect(mid).toBeGreaterThan(1);
+        // The release resumes the show at once; the photo keeps easing
+        // back and the new dwell waits for it, then starts from rest.
+        window.dispatchEvent(pointer('pointerup', 150));
+        await settle();
+        expect(query('.lg-outer')!.classList.contains('lg-show-autoplay')).toBe(
+            true,
+        );
+        await advance(300);
+        expect(scaleOf(photo)).toBeLessThan(mid);
+        // The exit lands within about a second and a half; the new dwell
+        // starts the moment it does.
+        let landed = false;
+        for (let i = 0; i < 60 && !landed; i++) {
+            await advance(50);
+            landed = photo.style.transform === '';
+        }
+        expect(landed).toBe(true);
+        expect(photo.style.willChange).toBe('transform');
+        await advance(2500);
+        expect(scaleOf(photo)).toBeGreaterThan(1.02);
+        wrapper.unmount();
+    });
+
+    it('autoplay: a touch on the outer pauses the show and its lift resumes it', async () => {
+        const { wrapper } = mountHost([Autoplay]);
+        await openAndLoad(wrapper);
+        (query('.lg-autoplay-button') as HTMLButtonElement).click();
+        await settle();
+        const outer = query('.lg-outer')!;
+        expect(outer.classList.contains('lg-show-autoplay')).toBe(true);
+        const touch = (type: string): MouseEvent => {
+            const event = new MouseEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                clientX: 200,
+                clientY: 100,
+            });
+            Object.defineProperty(event, 'pointerId', { value: 1 });
+            Object.defineProperty(event, 'pointerType', { value: 'touch' });
+            Object.defineProperty(event, 'isPrimary', { value: true });
+            return event;
+        };
+        query('.lg-item.lg-current')!.dispatchEvent(touch('pointerdown'));
+        await settle();
+        expect(outer.classList.contains('lg-show-autoplay')).toBe(false);
+        window.dispatchEvent(touch('pointerup'));
+        await settle();
+        expect(outer.classList.contains('lg-show-autoplay')).toBe(true);
+        wrapper.unmount();
+    });
+
     it('autoplay: toggle starts/stops the slideshow and advances slides', async () => {
         const { wrapper, log } = mountHost([Autoplay]);
         await openAndLoad(wrapper);
@@ -144,8 +270,9 @@ describe('wave-2 plugins', () => {
         );
         expect(log).toContain('autoplayStart');
 
-        // speed(400) + interval(100) later the show advances.
-        await advance(500);
+        // speed(400) + interval(100) later the show advances; its index
+        // commits at the flight's midpoint, a few frames in.
+        await advance(650);
         await settle();
         expect(log).toContain('autoplay:1');
         expect(query('.lg-counter-current')!.textContent!.trim()).toBe('2');
@@ -206,7 +333,8 @@ describe('wave-2 plugins', () => {
             .querySelector<HTMLImageElement>('img.lg-image[data-index="1"]')!
             .dispatchEvent(new Event('error'));
         await settle();
-        await advance(500);
+        // The flight rests (~650 ms), then the countdown runs again.
+        await advance(1200);
         await settle();
         expect(log).toContain('autoplay:2');
     });
@@ -265,7 +393,8 @@ describe('wave-2 plugins', () => {
 
         galleryVm(wrapper).closeGallery();
         await settle();
-        await advance(550);
+        // The chrome leaves (142 ms), then the close runs.
+        await advance(700);
         expect(query('.lg-container.lg-show')).toBeNull();
         expect(window.location.hash).toBe('');
         expect(document.body.classList.contains('lg-from-hash')).toBe(false);
@@ -560,12 +689,17 @@ describe('wave-2 plugins', () => {
 
         (query('.lg-rotate-right') as HTMLButtonElement).click();
         await settle();
+        // The first frame is the pose shown so far: the turn runs on
+        // springs that settle in rotateSpeed, and the event fires at rest.
+        expect(rotateEl.style.transform).toBe('rotate(0deg) scale3d(1, 1, 1)');
+        expect(log).not.toContain('rotateRight:90');
+        await advance(800);
         expect(rotateEl.style.transform).toBe('rotate(90deg) scale3d(1, 1, 1)');
-        await advance(500);
         expect(log).toContain('rotateRight:90');
 
         (query('.lg-flip-hor') as HTMLButtonElement).click();
         await settle();
+        await advance(800);
         // At 90 deg the visual flip axis swaps (headless rule).
         expect(rotateEl.style.transform).toBe(
             'rotate(90deg) scale3d(1, -1, 1)',
@@ -587,19 +721,19 @@ describe('wave-2 plugins', () => {
 
         (query('.lg-rotate-right') as HTMLButtonElement).click();
         await settle();
+        await advance(800);
         const scale = 614 / 921;
         expect(rotateEl.style.transform).toBe(
             `rotate(90deg) scale3d(${scale}, ${scale}, 1)`,
         );
-        await advance(500);
 
         // Back at 180° the laid-out fit applies again: scale 1.
         (query('.lg-rotate-right') as HTMLButtonElement).click();
         await settle();
+        await advance(800);
         expect(rotateEl.style.transform).toBe(
             'rotate(180deg) scale3d(1, 1, 1)',
         );
-        await advance(500);
     });
 
     it('comment: renders the #comments gallery slot, toggles the panel', async () => {

@@ -1,5 +1,6 @@
 import type { Component, ComputedRef, InjectionKey } from 'vue';
 import type {
+    IndicatorTravel,
     CoreSettings,
     FractionRect,
     GalleryAction,
@@ -7,6 +8,8 @@ import type {
     RectLike,
     SlideDirection,
     TypedEmitter,
+    OriginPose,
+    RotateGesture,
 } from '@lightgallery/headless';
 
 import type { GalleryStore, LgGalleryActions } from '../store';
@@ -49,8 +52,21 @@ export interface OriginFlightInput {
 export interface OriginFlightOverride {
     /** The slide's transform on the trigger. */
     transform: string;
+    /**
+     * The numbers behind `transform`: with them the flight runs on the
+     * gallery's springs; without them it runs as a CSS transition.
+     */
+    pose?: OriginPose;
     /** Transforms for a `slidesWrapper`'s outer and inner boxes. */
     boxes?: { outer: string; inner: string };
+    /**
+     * The numbers behind `boxes`: each box's shift at the crop, px, which
+     * a spring flight animates with the slide.
+     */
+    boxShifts?: {
+        outer: { x: number; y: number };
+        inner: { x: number; y: number };
+    };
     /** The part of the image the flight's dummy covers (default: whole). */
     region?: FractionRect;
     /** Source of the flight's dummy when the gallery has none. */
@@ -96,15 +112,37 @@ export interface LgPluginContext {
     actions: LgGalleryActions & {
         /** Navigate with an explicit direction (autoplay, gestures). */
         navigate(index: number, direction?: SlideDirection): void;
+        /**
+         * Navigate the way a press does: on the position engine when the
+         * mode can fly, else through `navigate`. Plugins that move the
+         * gallery on their own (autoplay) use it.
+         */
+        fly(index: number, direction: SlideDirection): void;
         dispatch(action: GalleryAction): void;
     };
     settings: ComputedRef<ResolvedPluginSettings>;
     items: ComputedRef<readonly LgGalleryItem[]>;
     events: TypedEmitter<LgEventMap>;
     gestureLock: LgGestureSeam;
+    /**
+     * The two-finger twist the rotate plugin offers the zoom plugin's
+     * pinch (`pinchToRotate`): the current slide's wrapper sets it while
+     * it shows, the pinch reads it when the second finger lands. Plugins
+     * never import each other.
+     */
+    rotateGesture: { current: RotateGesture | null };
     layout: LgPluginLayout;
     refs: LgPluginRefs;
     emit<K extends keyof LgEventMap>(name: K, detail: LgEventMap[K]): void;
+    /**
+     * Watch the navigation's travel frame by frame: a drag, a flight and
+     * the rest after them (the thumbnail ring and the pager read it).
+     * Returns the function that stops watching. Listeners write styles
+     * only.
+     */
+    subscribePosition(listener: (travel: IndicatorTravel) => void): () => void;
+    /** Whether a drag or a flight is moving the slides right now. */
+    travelInProgress(): boolean;
 }
 
 export interface LgPluginSlots {
@@ -166,9 +204,7 @@ export const LG_PLUGIN_CONTEXT: InjectionKey<LgPluginContext> =
     Symbol('lgPluginContext');
 
 /** De-duplicate plugins by name (first wins), warning on duplicates. */
-export function dedupePlugins(
-    plugins: readonly LgVuePlugin[],
-): LgVuePlugin[] {
+export function dedupePlugins(plugins: readonly LgVuePlugin[]): LgVuePlugin[] {
     const seen = new Set<string>();
     const result: LgVuePlugin[] = [];
     for (const plugin of plugins) {

@@ -26,6 +26,9 @@ const TRANSITION_MODES: GalleryMode[] = [
     'lg-soft-zoom',
     'lg-scale-up',
     'lg-slide-skew',
+    'lg-parallax',
+    'lg-stack',
+    'lg-wipe',
 ];
 
 const picsum = (id: number, w: number, h: number): string =>
@@ -80,6 +83,17 @@ const items: LgGalleryItem[] = SOURCES.map(({ id, title, portrait }) => {
         caption: title,
     };
 });
+
+/** Where the autoplay scenario's drift goes on each photo. */
+const FOCAL_POINTS = [
+    { x: 0.5, y: 0.35 },
+    { x: 0.3, y: 0.5 },
+    { x: 0.65, y: 0.4 },
+    { x: 0.5, y: 0.6 },
+];
+const autoplayItems: LgGalleryItem[] = items
+    .slice(0, 4)
+    .map((item, index) => ({ ...item, focalPoint: FOCAL_POINTS[index] }));
 
 // Video matrix for device passes: YouTube (endpoint poster), Vimeo with
 // an explicit poster, posterless Vimeo/Wistia (thumb-fallback facades)
@@ -172,6 +186,11 @@ const SCENARIOS = [
         id: 'images',
         title: 'Images',
         note: 'Plain grid — thumbnails + zoom defaults, srcset ladder.',
+    },
+    {
+        id: 'autoplay',
+        title: 'Autoplay',
+        note: 'Slideshow with Ken Burns: each photo drifts toward its focal point through the dwell; a drag eases it back.',
     },
     {
         id: 'origin-crop',
@@ -294,6 +313,27 @@ const lastEvent = ref('');
             <LightGallery :plugins="[Thumbnail, Zoom]">
                 <div class="demo-grid">
                     <LgItem v-for="item of items" :key="item.src" :item="item">
+                        <img :src="item.thumb" :alt="item.alt" />
+                    </LgItem>
+                </div>
+            </LightGallery>
+        </section>
+
+        <section v-else-if="current === 'autoplay'">
+            <LightGallery
+                :plugins="[Thumbnail, Autoplay]"
+                :autoplay="{
+                    slideShowAutoplay: true,
+                    slideShowInterval: 3000,
+                    kenBurns: true,
+                }"
+            >
+                <div class="demo-grid">
+                    <LgItem
+                        v-for="item of autoplayItems"
+                        :key="item.src"
+                        :item="item"
+                    >
                         <img :src="item.thumb" :alt="item.alt" />
                     </LgItem>
                 </div>

@@ -11,11 +11,14 @@ import {
     watchEffect,
 } from 'vue';
 import {
+    MOTION_SPRINGS,
     clampThumbTranslate,
+    getNavSpring,
     getActiveThumbTranslate,
     getElasticThumbTranslate,
     getScrubThumbIndex,
     getThumbCorridorWindow,
+    getThumbLeft,
     getThumbTotalWidth,
     getThumbWindow,
     getVideoInfo,
@@ -27,6 +30,8 @@ import {
     thumbnailDefaultIcons,
 } from '@lightgallery/headless';
 
+import { createRingDriver } from '../../indicatorRunners';
+import { getSpringTransition } from '../../springEasing';
 import { runSprings } from '../../springRunner';
 import {
     LG_PLUGIN_CONTEXT,
@@ -55,9 +60,9 @@ export interface ThumbnailSettings {
     currentPagerPosition: ThumbPagerPosition;
     /** Strip alignment when the thumbs are narrower than the gallery. */
     alignThumbnails: 'left' | 'middle' | 'right';
-    /** Width of each thumbnail (px). */
+    /** Width of each thumbnail (px): 100; 60 on mobile devices through the default `mobileSettings`. */
     thumbWidth: number;
-    /** Height of each thumbnail (CSS length). */
+    /** Height of each thumbnail (CSS length): '80px'; '48px' on mobile devices through the default `mobileSettings`. */
     thumbHeight: string;
     /** Spacing between thumbnails (px). */
     thumbMargin: number;
@@ -307,6 +312,51 @@ export const ThumbnailStrip = defineComponent({
             liveTranslate = translate.value;
         });
 
+        // The ring that marks the current thumb: it reads the
+        // navigation's travel (a drag places it, a flight is followed on
+        // the snap spring) and glides on a thumb press. Styles only, per
+        // frame; no reactive state.
+        const ringEl = ref<HTMLElement | null>(null);
+        const ring = createRingDriver({
+            el: () => ringEl.value,
+            thumbWidth: () => settings.value.thumbWidth,
+            xAt: (position) =>
+                getThumbLeft(
+                    position,
+                    settings.value.thumbWidth,
+                    settings.value.thumbMargin,
+                    totalWidth.value,
+                    isRtl.value ? 'rtl' : 'ltr',
+                ),
+            motion: () => ctx.settings.value.motion,
+        });
+        const unsubscribePosition = ctx.subscribePosition((travel) =>
+            ring.onTravel(travel),
+        );
+        onBeforeUnmount(() => {
+            unsubscribePosition();
+            ring.stop();
+        });
+        // A navigation that is not a travel (a thumb press, a far jump)
+        // glides the ring there; a scrub's steps place it; the open
+        // places it.
+        watch(
+            [
+                () => ctx.store.currentIndex.value,
+                () => ctx.store.isOpen.value,
+                () => ringEl.value,
+                totalWidth,
+                isRtl,
+            ],
+            ([index, isOpen]) => {
+                if (ctx.travelInProgress()) {
+                    return;
+                }
+                ring.move(index, scrubActive || !isOpen ? 'jump' : 'glide');
+            },
+            { flush: 'post', immediate: true },
+        );
+
         // Keep the active thumbnail at the pager position.
         watchEffect(() => {
             // Read (and track) the index BEFORE any early return — a
@@ -476,6 +526,7 @@ export const ThumbnailStrip = defineComponent({
                 cancelSpring = runSprings(
                     [
                         {
+                            ...MOTION_SPRINGS.glide,
                             from: liveTranslate,
                             velocity: translateVelocity,
                             target,
@@ -519,6 +570,9 @@ export const ThumbnailStrip = defineComponent({
 
         return () => {
             const cfg = settings.value;
+            const stripTransition = getSpringTransition(
+                getNavSpring(cfg.speed),
+            );
             if (!cfg.thumbnail) {
                 return null;
             }
@@ -555,10 +609,16 @@ export const ThumbnailStrip = defineComponent({
                             ? {
                                   width: `${totalWidth.value}px`,
                                   position: 'relative',
+                                  // The strip travels on the navigation
+                                  // spring: the same curve family as
+                                  // the finger's release, within 1% at
+                                  // `speed`.
                                   transitionDuration:
                                       dragging.value || instantOpen.value
                                           ? '0ms'
-                                          : `${cfg.speed}ms`,
+                                          : `${stripTransition.duration}ms`,
+                                  transitionTimingFunction:
+                                      stripTransition.easing,
                                   transform: `translate3d(${toTrackX(
                                       dragging.value
                                           ? liveTranslate
@@ -642,6 +702,21 @@ export const ThumbnailStrip = defineComponent({
                                   }),
                               ]
                             : []),
+                        h(
+                            'span',
+                            {
+                                key: 'ring',
+                                ref: ringEl,
+                                class: 'lg-thumb-ring',
+                                'aria-hidden': 'true',
+                                style: { height: cfg.thumbHeight },
+                            },
+                            [
+                                h('i', { class: 'lg-thumb-ring-cap' }),
+                                h('i', { class: 'lg-thumb-ring-rail' }),
+                                h('i', { class: 'lg-thumb-ring-cap' }),
+                            ],
+                        ),
                     ],
                 ),
             );
