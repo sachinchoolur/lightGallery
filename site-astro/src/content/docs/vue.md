@@ -157,7 +157,7 @@ spelling, `:medium-zoom="{ margin: 24 }"` or `:mediumZoom`:
 | hash | `plugins/hash` | `galleryId`, `customSlideName` |
 | pager | `plugins/pager` | `pager` |
 | share | `plugins/share` | `facebook`, `twitter`, `pinterest`, `additionalShareOptions` (typed objects) |
-| rotate | `plugins/rotate` | `rotateSpeed`, `rotateLeft/Right`, `flipHorizontal/Vertical` |
+| rotate | `plugins/rotate` | `rotateSpeed`, `rotateLeft/Right`, `flipHorizontal/Vertical`, `pinchToRotate` |
 | comment | `plugins/comment` | `commentBox`; the comment body comes from the `#comments` slot |
 | mediumZoom | `plugins/mediumZoom` | `margin`, `backgroundColor` (+ per-item `lgBackgroundColor`) |
 | relativeCaption | `plugins/relativeCaption` | `relativeCaption` (presets `captionPosition: 'slide'`) |

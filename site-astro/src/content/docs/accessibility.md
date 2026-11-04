@@ -74,11 +74,34 @@ lightGallery(el, {
 ## Reduced motion
 
 When the OS reports `prefers-reduced-motion: reduce`, every package
-automatically collapses the gallery's motion: slide and open/close
-animation durations drop to `0`, the backdrop appears instantly, and
-the zoom-from-origin and slide-end animations are disabled. No
-configuration needed, the preference wins over configured
-animation settings.
+switches to a calm profile. It is not a blackout: the gallery still
+answers every action with a short, spatial-free fade.
+
+| Moment | Full motion | Reduced |
+| --- | --- | --- |
+| Slide change | the configured `mode` at `speed` | 150 ms crossfade, no travel |
+| Open and close | flight from the thumbnail | 200 ms fade in place |
+| Controls | slide in and fade | 120 ms fade |
+| Slide-end bump | spring bump | off |
+
+In settings terms the profile reads `mode: 'lg-fade'`, `speed: 150`,
+`startAnimationDuration: 200`, `backdropDuration: 200`,
+`zoomFromOrigin: false` and `slideEndAnimation: false`; it overrides the
+values you configured. The gallery's root carries the
+`lg-motion-reduced` class while the profile is active, so your own CSS
+can follow it.
+
+The `motion` setting decides when the profile applies:
+
+| Value | Behaviour |
+| --- | --- |
+| `'auto'` (default) | follows the preference and reacts when the viewer changes it while the page is open |
+| `'reduced'` | always the calm profile |
+| `'full'` | ignores the preference |
+
+```js
+lightGallery(element, { motion: 'reduced' });
+```
 
 ## Settings
 
@@ -91,6 +114,7 @@ Every setting below has its generated description in the
 | `ariaAnnouncements` | `true` | Announce slide changes through a dedicated polite live region |
 | `ariaLabelledby` | `''` | ID of the element that labels the gallery dialog |
 | `ariaDescribedby` | `''` | ID of the element that describes the gallery dialog |
+| `motion` | `'auto'` | Follow the reduced-motion preference, or force the calm (`'reduced'`) or full (`'full'`) profile |
 | `escKey` | `true` | Close the gallery with `Escape` |
 | `strings.galleryLabel` | `'Gallery'` | Dialog label when `ariaLabelledby` is not set |
 | `strings.slideAnnouncement` | `'Image {index} of {total}'` | Announcement template for slide changes |

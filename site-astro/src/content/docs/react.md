@@ -207,7 +207,7 @@ and configure each with the prop named after it. Import the matching
 | Hash | `@lightgallery/react/plugins/hash` | `galleryId`, `customSlideName` |
 | Pager | `@lightgallery/react/plugins/pager` | `pager` |
 | Share | `@lightgallery/react/plugins/share` | `facebook`, `twitter`, `pinterest`, `additionalShareOptions` (typed objects) |
-| Rotate | `@lightgallery/react/plugins/rotate` | `rotateSpeed`, `rotateLeft/Right`, `flipHorizontal/Vertical` |
+| Rotate | `@lightgallery/react/plugins/rotate` | `rotateSpeed`, `rotateLeft/Right`, `flipHorizontal/Vertical`, `pinchToRotate` |
 | Comment | `@lightgallery/react/plugins/comment` | `commentBox`, `renderComments(item)` render prop |
 | MediumZoom | `@lightgallery/react/plugins/mediumZoom` | `margin`, `backgroundColor` (+ per-item `lgBackgroundColor`) |
 | RelativeCaption | `@lightgallery/react/plugins/relativeCaption` | `relativeCaption` |

@@ -66,4 +66,4 @@ the setting in the Thumbnail plugin's options object:
 | --- | --- | --- |
 | `scrubThumbnails` | `false` | Scrub the gallery with the thumbnail strip while it is dragged or gliding |
 | `animateThumb` | `true` | The animated strip, required for scrubbing |
-| `thumbWidth` / `thumbHeight` / `thumbMargin` | `100` / `'80px'` / `5` | Thumbnail geometry; smaller thumbs scrub more slides per screen of travel |
+| `thumbWidth` / `thumbHeight` / `thumbMargin` | `100` / `'80px'` / `5` (`60` / `'48px'` on mobile devices, through the default `mobileSettings`) | Thumbnail geometry; smaller thumbs scrub more slides per screen of travel |

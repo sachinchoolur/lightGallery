@@ -27,6 +27,15 @@ All notable changes to lightGallery. The format follows
   `@lightgallery/headless` exports the geometry (`getDragFrame`, `getDragMode`,
   `getDragCommitDistance`, `DRAG_AWARE_MODES`) and the removed-mode fallback
   (`REMOVED_GALLERY_MODES`, `resolveGalleryMode`).
+- Two-finger rotate on touch screens, in every package: with the zoom and
+  rotate plugins loaded, a twist past a small lock turns the photo with the
+  fingers, scaling and panning with them, and the release settles on the
+  nearest quarter turn, a flick carrying it over. `pinchToRotate` on the
+  rotate plugin (default `true`) turns it off; the rotate events carry
+  `gesture: true` when a twist fired them. `@lightgallery/headless` exports
+  the gesture math (`getPointerAngle`, `startTwist`, `moveTwist`,
+  `getTwistDelta`, `getTwoFingerPan`, `getRotateSnap`, `ROTATE_LOCK_DEGREES`)
+  and the `RotateGesture` contract between the two plugins.
 
 ## 3.0.0 (2026-10-08)
 

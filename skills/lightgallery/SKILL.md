@@ -163,6 +163,9 @@ Settings are inputs (`[speed]`, `[loop]`); events are outputs without the
   a poster and load the player on play (`videoFacade`).
 - `virtualization` for galleries with hundreds of slides; `scrubThumbnails`
   to scrub with the strip; `hashDriver` for deep links.
+- Touch: `pinchToClose` (core) closes on an inward pinch with the zoom
+  plugin; `pinchToRotate` (rotate plugin, with zoom loaded) turns the photo
+  with a two-finger twist and settles on a quarter turn.
 - `licenseKey` — required for commercial use; the default key logs a
   warning.
 

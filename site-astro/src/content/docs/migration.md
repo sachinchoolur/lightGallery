@@ -77,6 +77,7 @@ removals.
 | `hashDriver` | n/a (History API) | `'auto'` | Deep links use the Navigation API where the browser has it, History everywhere else. Force the old engine with `'history'` |
 | `toolbarOverflow` | n/a (buttons wrap) | `true` | When the toolbar buttons do not fit beside the counter, the lowest-priority ones move into a "More options" menu. Set `false` to let them wrap onto a second row as before |
 | `showGestureButtons` | n/a (always shown) | desktop: `true`, touch: `false` | Touch devices leave out the zoom in, zoom out and actual-size buttons, since pinch and double-tap do the same. Set `mobileSettings: { showGestureButtons: true }` to show them |
+| `thumbWidth` / `thumbHeight` | `100` / `'80px'` everywhere | desktop: `100` / `'80px'`, touch: `60` / `'48px'` | Touch devices get smaller thumbnails through the default `mobileSettings`: more of them in the strip, less of the stage taken. Set your own sizes in `mobileSettings` to change them (the object replaces the default) |
 
 `direction` stays `'ltr'`, so nothing mirrors until you opt in with
 `'rtl'` or `'auto'`.

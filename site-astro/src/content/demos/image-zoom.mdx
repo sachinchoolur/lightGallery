@@ -217,6 +217,7 @@ export class Gallery {
 | Drag with one finger or the mouse | Pans a zoomed image; it springs back inside its edges when released |
 | Pinch inwards on an un-zoomed image | Closes the gallery, like a photos app; `pinchToClose` turns it off |
 | Rotate and flip buttons | From the rotate plugin; zoom keeps working on a rotated image |
+| Twist two fingers on a touch screen | With the rotate plugin loaded, turns the photo with the fingers and settles on the nearest quarter turn when they lift; a flick carries it over. `pinchToRotate` on the rotate plugin turns it off |
 | Moving to another slide | Resets the zoom, so every slide opens fitted to the screen |
 
 The toolbar buttons are ordinary buttons, so a keyboard user reaches them
@@ -245,7 +246,8 @@ pinch close the gallery; it needs the zoom plugin and `closable`.
 
 Rotate plugin settings: `rotate`, `rotateSpeed` (default `400` ms),
 `rotateLeft`, `rotateRight`, `flipHorizontal` and `flipVertical`, each
-button on by default.
+button on by default, and `pinchToRotate` (default `true`) for the
+two-finger twist, which needs both plugins.
 
 ### Does zoom need the image dimensions?
 

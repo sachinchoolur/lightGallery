@@ -182,7 +182,7 @@ factory for the `[features]` input:
 | hash | `withHash()` | `galleryId`, `customSlideName` |
 | pager | `withPager()` | `pager` |
 | share | `withShare()` | `facebook`, `twitter`, `pinterest`, `additionalShareOptions` (typed objects) |
-| rotate | `withRotate()` | `rotateSpeed`, `rotateLeft/Right`, `flipHorizontal/Vertical` |
+| rotate | `withRotate()` | `rotateSpeed`, `rotateLeft/Right`, `flipHorizontal/Vertical`, `pinchToRotate` |
 | comment | `withComment()` | `commentBox`, `commentsTemplate: TemplateRef` |
 | mediumZoom | `withMediumZoom()` | `margin`, `backgroundColor` (+ per-item `lgBackgroundColor`) |
 | relativeCaption | `withRelativeCaption()` | `relativeCaption` (presets `captionPosition: 'slide'`) |
