@@ -1431,6 +1431,9 @@ export default class Zoom {
         let $item = this.core.getSlideItem(this.core.index);
 
         this.core.$inner.on('touchstart.lg', (e) => {
+            if (!this.core.lgOpened) {
+                return;
+            }
             // Allow zoom only on image
             if (!this.isImageSlide(this.core.index)) {
                 return;
@@ -1556,6 +1559,9 @@ export default class Zoom {
         let _LGel: lgQuery;
 
         this.core.outer.on('mousedown.lg.zoom', (e) => {
+            if (!this.core.lgOpened) {
+                return;
+            }
             // Allow zoom only on image
             if (!this.isImageSlide(this.core.index)) {
                 return;
