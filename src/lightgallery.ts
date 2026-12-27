@@ -2361,6 +2361,9 @@ export class LightGallery {
 
         if (this.settings.enableSwipe) {
             this.$inner.on('touchstart.lg', (e) => {
+                if (!this.lgOpened) {
+                    return;
+                }
                 this.dragOrSwipeEnabled = true;
                 const $item = this.getSlideItem(this.index);
                 if (
@@ -2434,6 +2437,9 @@ export class LightGallery {
         let isMoved = false;
         if (this.settings.enableDrag) {
             this.outer.on('mousedown.lg', (e) => {
+                if (!this.lgOpened) {
+                    return;
+                }
                 this.dragOrSwipeEnabled = true;
                 const $item = this.getSlideItem(this.index);
                 if (
