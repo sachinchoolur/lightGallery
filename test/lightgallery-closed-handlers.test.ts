@@ -30,10 +30,18 @@ describe('closed gallery pointer handlers', () => {
     afterEach(() => {
         window.removeEventListener('error', onError);
         document.body.innerHTML = '';
+        jest.useRealTimers();
     });
 
-    it('mousedown while closed does not throw', () => {
+    const setupAndRegisterHandlers = () => {
+        jest.useFakeTimers();
         setup();
+        // core registers enableDrag/enableSwipe inside a 50 ms timeout
+        jest.advanceTimersByTime(50);
+    };
+
+    it('mousedown while closed does not throw', () => {
+        setupAndRegisterHandlers();
         document
             .querySelector('.lg-outer')!
             .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
@@ -41,7 +49,7 @@ describe('closed gallery pointer handlers', () => {
     });
 
     it('touchstart while closed does not throw', () => {
-        setup();
+        setupAndRegisterHandlers();
         const event = new Event('touchstart', {
             bubbles: true,
             cancelable: true,
