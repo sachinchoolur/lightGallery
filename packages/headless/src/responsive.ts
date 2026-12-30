@@ -36,13 +36,31 @@ export function parseSrcset(srcset: string | undefined): SrcsetCandidate[] {
     if (typeof srcset !== 'string') {
         return candidates;
     }
-    for (const entry of srcset.split(',')) {
-        const parts = entry.trim().split(/\s+/);
-        const url = parts[0];
-        if (!url) {
+    // HTML srcset URLs run up to ASCII whitespace. Only trailing commas
+    // separate bare candidates. Commas inside a URL are part of the URL.
+    const whitespace = /[\t\n\f\r ]/;
+    let pos = 0;
+    while (pos < srcset.length) {
+        if (srcset[pos] === ',' || whitespace.test(srcset[pos]!)) {
+            pos++;
             continue;
         }
-        const descriptor = parts[1];
+        const start = pos;
+        while (pos < srcset.length && !whitespace.test(srcset[pos]!)) {
+            pos++;
+        }
+        let end = pos;
+        while (srcset[end - 1] === ',') {
+            end--;
+        }
+        const url = srcset.slice(start, end);
+        let descriptor: string | undefined;
+        if (end === pos) {
+            const comma = srcset.indexOf(',', pos);
+            const next = comma === -1 ? srcset.length : comma;
+            descriptor = srcset.slice(pos, next).trim().split(/\s+/, 1)[0];
+            pos = next + 1;
+        }
         if (!descriptor) {
             candidates.push({ url, density: 1 });
             continue;

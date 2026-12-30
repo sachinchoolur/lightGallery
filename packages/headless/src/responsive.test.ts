@@ -25,6 +25,25 @@ describe('srcset parsing', () => {
         expect(parseSrcset('a.jpg')).toEqual([{ url: 'a.jpg', density: 1 }]);
     });
 
+    it('keeps commas in bare URLs and data URLs', () => {
+        const data = 'data:image/png;base64,iVBORw0KGgo=';
+        const url = 'img.jpg?auto=format,compress';
+        expect(parseSrcset(`${url}, ${data} 2x`)).toEqual([
+            { url, density: 1 },
+            { url: data, density: 2 },
+        ]);
+        expect(parseSrcset('a.jpg,b.jpg')).toEqual([
+            { url: 'a.jpg,b.jpg', density: 1 },
+        ]);
+    });
+
+    it('distinguishes URL commas from separators after descriptors', () => {
+        expect(parseSrcset('a,b.jpg\t400w,c,d.jpg 800w,')).toEqual([
+            { url: 'a,b.jpg', width: 400 },
+            { url: 'c,d.jpg', width: 800 },
+        ]);
+    });
+
     it('skips malformed entries instead of throwing', () => {
         expect(parseSrcset('a.jpg 640w, , b.jpg NaNw, c.jpg -2x')).toEqual([
             { url: 'a.jpg', width: 640 },
@@ -85,6 +104,17 @@ describe('resolveImageSource', () => {
         expect(
             resolveImageSource(item, { width: 1400, height: 900, dpr: 2 }),
         ).toEqual({ src: 'a-2560.jpg', width: 2560 });
+    });
+
+    it('selects the complete CDN URL including its transformation parameters', () => {
+        const small = 'https://cdn.example.com/upload/w_400,c_scale/photo.jpg';
+        const large = 'https://cdn.example.com/upload/w_800,c_scale/photo.jpg';
+        expect(
+            resolveImageSource(
+                { ...item, srcset: `${small} 400w, ${large} 800w` },
+                { width: 390, height: 800, dpr: 2 },
+            ),
+        ).toEqual({ src: large, width: 800 });
     });
 
     it('respects sizes when computing the target width', () => {
