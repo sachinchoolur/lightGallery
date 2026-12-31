@@ -1,4 +1,4 @@
-import { autoplayDefaultIcons } from '@lightgallery/headless';
+import { autoplayDefaultIcons, clampIndex } from '@lightgallery/headless';
 import { lGEvents, SlideItemLoadDetail } from '../../lg-events';
 import { LightGallery } from '../../lightgallery';
 import { AutoplaySettings, autoplaySettings } from './lg-autoplay-settings';
@@ -228,11 +228,16 @@ export default class Autoplay {
             this.countdown();
             return;
         }
-        if (this.core.index + 1 < this.core.galleryItems.length) {
-            this.core.index++;
-        } else {
-            this.core.index = 0;
+        const next = clampIndex(
+            this.core.index + 1,
+            this.core.galleryItems.length,
+            this.core.settings.loop,
+        );
+        if (!this.core.settings.loop && next === this.core.index) {
+            this.stopAutoPlay();
+            return;
         }
+        this.core.index = next;
 
         this.core.LGel.trigger(lGEvents.autoplay, {
             index: this.core.index,

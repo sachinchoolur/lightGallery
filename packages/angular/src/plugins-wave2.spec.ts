@@ -64,6 +64,7 @@ async function advance<T>(
         </ng-template>
         <lg-gallery
             [slides]="items"
+            [loop]="loop"
             [zoomFromOrigin]="false"
             [features]="features()"
             [strings]="strings()"
@@ -79,6 +80,7 @@ class Wave2Host {
     readonly comments =
         viewChild.required<TemplateRef<CommentContext>>('comments');
     items = ITEMS;
+    loop = true;
     readonly features = signal<readonly LgFeature[]>([]);
     readonly strings = signal<Record<string, string> | undefined>(undefined);
     readonly log: string[] = [];
@@ -140,6 +142,21 @@ describe('wave-2 features', () => {
         expect(query('.lg-outer')!.classList.contains('lg-show-autoplay')).toBe(
             false,
         );
+    });
+
+    it('autoplay: stops at the last slide without looping', async () => {
+        const fixture = TestBed.createComponent(Wave2Host);
+        const host = fixture.componentInstance;
+        host.loop = false;
+        host.features.set([withAutoplay({ slideShowInterval: 100 })]);
+        await flush(fixture);
+        await openAndLoad(fixture, 2);
+        (query('.lg-autoplay-button') as HTMLButtonElement).click();
+        await flush(fixture);
+        await advance(fixture, 500);
+
+        expect(host.log).toEqual(['autoplayStart', 'autoplayStop']);
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('3');
     });
 
     it('autoplay: holds the countdown until the slide on screen has loaded', async () => {
