@@ -1,4 +1,4 @@
-import { autoplayDefaultIcons } from '@lightgallery/headless';
+import { autoplayDefaultIcons, clampIndex } from '@lightgallery/headless';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { cx } from '../../cx';
@@ -209,10 +209,15 @@ function useAutoplayPlugin(ctx: PluginContext): void {
                 countdown();
                 return;
             }
-            const next =
-                state.currentIndex + 1 < state.slidesCount
-                    ? state.currentIndex + 1
-                    : 0;
+            const next = clampIndex(
+                state.currentIndex + 1,
+                state.slidesCount,
+                state.loop,
+            );
+            if (!state.loop && next === state.currentIndex) {
+                stop();
+                return;
+            }
             fromAutoRef.current = true;
             events.emit('autoplay', { index: next });
             actions.navigate(next, 'next');

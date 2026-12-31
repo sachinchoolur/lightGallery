@@ -159,6 +159,22 @@ describe('wave-2 plugins', () => {
         );
     });
 
+    it('autoplay: stops at the last slide without looping', async () => {
+        const log: string[] = [];
+        const wrapper = mount(Host, {
+            props: { plugins: [Autoplay], log },
+            attrs: { loop: false },
+            attachTo: document.body,
+        });
+        await openAndLoad(wrapper, 2);
+        (query('.lg-autoplay-button') as HTMLButtonElement).click();
+        await settle();
+        await advance(500);
+
+        expect(log).toEqual(['autoplayStart', 'autoplayStop']);
+        expect(query('.lg-counter-current')!.textContent!.trim()).toBe('3');
+    });
+
     it('autoplay: holds the countdown until the slide on screen has loaded', async () => {
         const { wrapper, log } = mountHost([Autoplay]);
         await openAndLoad(wrapper);

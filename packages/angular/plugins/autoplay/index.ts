@@ -1,4 +1,4 @@
-import { autoplayDefaultIcons } from '@lightgallery/headless';
+import { autoplayDefaultIcons, clampIndex } from '@lightgallery/headless';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -271,10 +271,15 @@ export class LgAutoplayService {
             this.countdown();
             return;
         }
-        const next =
-            state.currentIndex + 1 < state.slidesCount
-                ? state.currentIndex + 1
-                : 0;
+        const next = clampIndex(
+            state.currentIndex + 1,
+            state.slidesCount,
+            state.loop,
+        );
+        if (!state.loop && next === state.currentIndex) {
+            this.stop();
+            return;
+        }
         this.fromAuto = true;
         this.ctx.emit('autoplay', { index: next });
         this.ctx.actions.navigate(next, 'next');

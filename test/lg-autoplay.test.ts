@@ -99,6 +99,22 @@ describe('autoplay (vanilla)', () => {
         expect(lg.index).toBe(2);
     });
 
+    it.each([false, true])('respects loop=%s at the last slide', (loop) => {
+        const lg = create({ loop });
+        const stop = jest.fn();
+        lg.LGel.on('lgAutoplayStop', stop);
+        for (const index of [0, 1, 2]) {
+            settle(index, 'load');
+            // Allow the 100ms countdown and the 50ms lg-current update.
+            jest.advanceTimersByTime(170);
+        }
+
+        expect(lg.index).toBe(loop ? 0 : 2);
+        expect(currentDomIndex()).toBe(lg.index);
+        expect(stop).toHaveBeenCalledTimes(loop ? 0 : 1);
+        expect(lg.outer.hasClass('lg-show-autoplay')).toBe(loop);
+    });
+
     it('moves on from a slide that failed to load', () => {
         const lg = create();
         settle(0, 'load');

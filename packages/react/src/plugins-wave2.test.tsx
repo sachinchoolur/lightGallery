@@ -101,6 +101,25 @@ describe('autoplay plugin', () => {
         expect(counterText()).toBe('2');
     });
 
+    it('stops at the last slide without looping', () => {
+        const onAutoplay = vi.fn();
+        const onAutoplayStop = vi.fn();
+        renderGallery({
+            plugins: [Autoplay],
+            defaultIndex: 2,
+            loop: false,
+            onAutoplay,
+            onAutoplayStop,
+        });
+        loadCurrent('c');
+        fireEvent.click(screen.getByLabelText('Toggle Autoplay'));
+        tick(5500);
+
+        expect(counterText()).toBe('3');
+        expect(onAutoplay).not.toHaveBeenCalled();
+        expect(onAutoplayStop).toHaveBeenCalledWith({ index: 2 });
+    });
+
     it('stops on user navigation (forceSlideShowAutoplay off)', () => {
         renderGallery({ plugins: [Autoplay] });
         loadCurrent();

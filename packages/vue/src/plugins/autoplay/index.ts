@@ -1,4 +1,4 @@
-import { autoplayDefaultIcons } from '@lightgallery/headless';
+import { autoplayDefaultIcons, clampIndex } from '@lightgallery/headless';
 import {
     computed,
     defineComponent,
@@ -226,10 +226,15 @@ function setupAutoplay(ctx: LgPluginContext): void {
             countdown();
             return;
         }
-        const next =
-            state.currentIndex + 1 < state.slidesCount
-                ? state.currentIndex + 1
-                : 0;
+        const next = clampIndex(
+            state.currentIndex + 1,
+            state.slidesCount,
+            state.loop,
+        );
+        if (!state.loop && next === state.currentIndex) {
+            stop();
+            return;
+        }
         fromAuto = true;
         ctx.emit('autoplay', { index: next });
         ctx.actions.navigate(next, 'next');
